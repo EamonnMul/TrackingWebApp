@@ -1,13 +1,16 @@
 import { useState, useEffect, useMemo } from 'react';
 import { Search, Zap, PencilLine, Star, Clock, ChevronRight, BookOpen } from 'lucide-react';
-import { STARTER_FOODS, searchStarterFoods, StarterFood } from '../../data/starterFoods';
-import { BottomSheet, Stepper, NumberInput, EmptyState } from '../ui';
+import { STARTER_FOODS, searchStarterFoods, StarterFood, starterPortion, libraryFoodForLegacy } from '../../data/starterFoods';
+import { BottomSheet, NumberInput, EmptyState } from '../ui';
+import AmountPicker from './AmountPicker';
 import {
   getSavedFoods, getRecents, saveSavedFood, bumpSavedFoodUsage, logFood, genId,
 } from '../../utils/nutrition';
 import { scaleServing, caloriesFromMacros } from '../../utils/nutritionCalc';
+import { defaultPick, multiplier, legacySpec, BASE } from '../../utils/portion';
 import {
   SavedFood, RecentFood, FoodLog, MealCategory, MEAL_CATEGORIES,
+  PortionSpec, AmountPick, BaseUnit,
 } from '../../types';
 
 type Mode = 'browse' | 'quickadd' | 'manual' | 'confirm';
@@ -22,8 +25,10 @@ interface Candidate {
   fatPerServing?: number;
   fibrePerServing?: number;
   servingSize?: string;
-  /** Weight of one serving in grams — enables logging by weight. */
-  servingGrams?: number;
+  /** How it can be measured: g / ml / named portions. Absent = servings only. */
+  portion?: PortionSpec;
+  /** Start from this amount instead of one serving (e.g. what you had last time). */
+  initialPick?: AmountPick;
   savedFoodId?: string;
   barcode?: string;
   source: FoodLog['source'];
@@ -88,11 +93,18 @@ export default function AddFoodSheet({
   }, [query, filteredRecents, filteredSaved]);
 
   function pickRecent(r: RecentFood) {
+    // A recent saved before portions existed has no units of its own. If it's a
+    // library food (same name, same serving weight — so the per-serving values
+    // still line up), adopt the library's current units: eggs by size, milk in ml.
+    const lib = r.portion ? undefined : libraryFoodForLegacy(r.name, r.servingGrams, r.servingSize);
     setCandidate({
       name: r.name, brand: r.brand,
       caloriesPerServing: r.caloriesPerServing, proteinPerServing: r.proteinPerServing,
       carbsPerServing: r.carbsPerServing, fatPerServing: r.fatPerServing, fibrePerServing: r.fibrePerServing,
-      servingSize: r.servingSize, servingGrams: r.servingGrams,
+      servingSize: lib ? lib.servingLabel : r.servingSize,
+      portion: r.portion ?? (lib ? starterPortion(lib) : legacySpec(r.servingGrams, r.servingSize)),
+      // Only trust lastPick alongside the spec it was made against.
+      initialPick: r.portion ? r.lastPick : undefined,
       savedFoodId: r.savedFoodId, barcode: r.barcode,
       source: r.savedFoodId ? 'saved_food' : 'manual',
     });
@@ -106,7 +118,7 @@ export default function AddFoodSheet({
       carbsPerServing: f.carbs, fatPerServing: f.fat,
       fibrePerServing: f.fibre ?? undefined,
       servingSize: f.servingLabel,
-      servingGrams: f.servingGrams,
+      portion: starterPortion(f),
       source: 'external_database',
     });
     setMode('confirm');
@@ -117,7 +129,7 @@ export default function AddFoodSheet({
       name: f.name, brand: f.brand,
       caloriesPerServing: f.caloriesPerServing, proteinPerServing: f.proteinPerServing,
       carbsPerServing: f.carbsPerServing, fatPerServing: f.fatPerServing, fibrePerServing: f.fibrePerServing,
-      servingSize: f.servingSize, servingGrams: f.servingGrams,
+      servingSize: f.servingSize, portion: f.portion ?? legacySpec(f.servingGrams, f.servingSize),
       savedFoodId: f.id, barcode: f.barcode,
       source: 'saved_food',
     });
@@ -163,8 +175,9 @@ export default function AddFoodSheet({
         <ManualView
           busy={busy}
           onCancel={() => setMode('browse')}
-          onSubmit={async ({ food, saveAsFrequent, meal, quantity }) => {
+          onSubmit={async ({ food, saveAsFrequent, meal, portion, pick }) => {
             setBusy(true);
+            const quantity = multiplier(portion, pick);
             const scaled = scaleServing(
               { calories: food.caloriesPerServing, protein: food.proteinPerServing, carbs: food.carbsPerServing, fat: food.fatPerServing, fibre: food.fibrePerServing },
               quantity,
@@ -175,14 +188,19 @@ export default function AddFoodSheet({
                 id: genId(), name: food.name, brand: food.brand,
                 caloriesPerServing: food.caloriesPerServing, proteinPerServing: food.proteinPerServing,
                 carbsPerServing: food.carbsPerServing, fatPerServing: food.fatPerServing, fibrePerServing: food.fibrePerServing,
-                servingSize: food.servingSize, usageCount: 1, lastUsedAt: Date.now(), createdAt: Date.now(),
+                servingSize: food.servingSize, portion,
+                usageCount: 1, lastUsedAt: Date.now(), createdAt: Date.now(),
               };
               await saveSavedFood(sf);
               savedFoodId = sf.id;
             }
             const log: FoodLog = {
               id: genId(), name: food.name, brand: food.brand, meal,
-              ...scaled, servingSize: food.servingSize, quantity,
+              ...scaled, servingSize: food.servingSize, quantity, portion, pick,
+              perServing: {
+                calories: food.caloriesPerServing, protein: food.proteinPerServing,
+                carbs: food.carbsPerServing, fat: food.fatPerServing, fibre: food.fibrePerServing,
+              },
               loggedAt: Date.now(), source: 'manual', savedFoodId,
             };
             await logFood(date, log);
@@ -199,8 +217,9 @@ export default function AddFoodSheet({
           defaultMeal={defaultMeal}
           busy={busy}
           onBack={() => setMode('browse')}
-          onSubmit={async ({ quantity, meal, grams }) => {
+          onSubmit={async ({ pick, meal }) => {
             setBusy(true);
+            const quantity = multiplier(candidate.portion, pick);
             const scaled = scaleServing(
               { calories: candidate.caloriesPerServing, protein: candidate.proteinPerServing, carbs: candidate.carbsPerServing, fat: candidate.fatPerServing, fibre: candidate.fibrePerServing },
               quantity,
@@ -208,12 +227,16 @@ export default function AddFoodSheet({
             const log: FoodLog = {
               id: genId(), name: candidate.name, brand: candidate.brand, meal,
               ...scaled,
-              // When logged by weight, show the weight rather than a fractional
-              // multiple of a serving nobody measured.
-              servingSize: grams != null ? `${grams}g` : candidate.servingSize,
+              // servingSize stays the food's own serving label; how much was
+              // eaten lives in portion + pick, so the label never goes stale.
+              servingSize: candidate.servingSize,
               quantity,
-              servingGrams: candidate.servingGrams,
-              grams,
+              portion: candidate.portion,
+              pick,
+              perServing: {
+                calories: candidate.caloriesPerServing, protein: candidate.proteinPerServing,
+                carbs: candidate.carbsPerServing, fat: candidate.fatPerServing, fibre: candidate.fibrePerServing,
+              },
               loggedAt: Date.now(), source: candidate.source,
               savedFoodId: candidate.savedFoodId, barcode: candidate.barcode,
             };
@@ -396,6 +419,14 @@ function QuickAddView({
 
 // ─── Manual create ───────────────────────────────────────────────────────────
 
+type Basis = 'g100' | 'ml100' | 'serving';
+
+const BASIS_OPTIONS: { id: Basis; label: string }[] = [
+  { id: 'g100', label: 'Per 100 g' },
+  { id: 'ml100', label: 'Per 100 ml' },
+  { id: 'serving', label: 'Per serving' },
+];
+
 function ManualView({
   busy, onCancel, onSubmit,
 }: {
@@ -403,12 +434,17 @@ function ManualView({
   onCancel: () => void;
   onSubmit: (v: {
     food: { name: string; brand?: string; caloriesPerServing: number; proteinPerServing: number; carbsPerServing?: number; fatPerServing?: number; fibrePerServing?: number; servingSize?: string };
-    saveAsFrequent: boolean; meal: MealCategory; quantity: number;
+    saveAsFrequent: boolean; meal: MealCategory; portion?: PortionSpec; pick: AmountPick;
   }) => void;
 }) {
   const [name, setName] = useState('');
   const [brand, setBrand] = useState('');
-  const [serving, setServing] = useState('');
+  // UK labels print a per-100g (or per-100ml) column, so that's the default:
+  // type the packet's numbers straight in, then say how much you ate.
+  const [basis, setBasis] = useState<Basis>('g100');
+  const [servingName, setServingName] = useState('');
+  const [servingAmt, setServingAmt] = useState<number | ''>('');
+  const [servingUnit, setServingUnit] = useState<BaseUnit>('g');
   const [cals, setCals] = useState<number | ''>('');
   const [calsDirty, setCalsDirty] = useState(false); // user typed calories manually
   const [calsFocused, setCalsFocused] = useState(false);
@@ -417,9 +453,34 @@ function ManualView({
   const [fat, setFat] = useState<number | ''>('');
   const [fibre, setFibre] = useState<number | ''>('');
   const [meal, setMeal] = useState<MealCategory>('breakfast');
-  const [qty, setQty] = useState(1);
   const [saveAsFrequent, setSaveAsFrequent] = useState(true);
   const valid = name.trim() && cals !== '' && Number(cals) > 0;
+
+  // What the numbers above describe, and therefore what units "how much" offers.
+  const amt = servingAmt === '' ? 0 : Number(servingAmt);
+  const spec = useMemo<PortionSpec | undefined>(() => {
+    if (basis === 'g100') return { baseUnit: 'g', servingAmount: 100, servingLabel: '100 g', defaultUnit: BASE };
+    if (basis === 'ml100') return { baseUnit: 'ml', servingAmount: 100, servingLabel: '100 ml', defaultUnit: BASE };
+    if (!(amt > 0)) return undefined; // a serving of unknown size: count servings only
+    const label = servingName.trim() || '1 serving';
+    return {
+      baseUnit: servingUnit, servingAmount: amt,
+      servingLabel: `${label} (${amt} ${servingUnit})`,
+      portions: [{ id: 'serving', label, amount: amt }],
+      defaultUnit: 'serving',
+    };
+  }, [basis, amt, servingUnit, servingName]);
+
+  const [pick, setPick] = useState<AmountPick>(() => defaultPick(spec));
+  // A new basis means a new set of units — restart from one serving of it.
+  useEffect(() => { setPick(defaultPick(spec)); },
+    // servingName only relabels; it must not reset what you've entered
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [basis, amt, servingUnit]);
+
+  const servingSize = basis === 'g100' ? '100 g'
+    : basis === 'ml100' ? '100 ml'
+    : spec?.servingLabel ?? (servingName.trim() || undefined);
 
   // Auto-calc calories from macros (4/4/9) until the user types calories
   // themselves — then their number wins and we stop syncing. Never write
@@ -442,23 +503,68 @@ function ManualView({
     if (cals === '') setCalsDirty(false);
   }
 
+  const perLabel = basis === 'g100' ? 'Per 100 g' : basis === 'ml100' ? 'Per 100 ml' : 'Per serving';
+
   return (
     <div className="space-y-4">
       <label className="block">
         <span className="eyebrow block mb-1">Name</span>
         <input autoFocus value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Greek yoghurt" className="input" />
       </label>
-      <div className="grid grid-cols-2 gap-3">
-        <label className="block">
-          <span className="eyebrow block mb-1">Brand (optional)</span>
-          <input value={brand} onChange={e => setBrand(e.target.value)} placeholder="e.g. Fage" className="input" />
-        </label>
-        <label className="block">
-          <span className="eyebrow block mb-1">Serving (optional)</span>
-          <input value={serving} onChange={e => setServing(e.target.value)} placeholder="e.g. 170g pot" className="input" />
-        </label>
+      <label className="block">
+        <span className="eyebrow block mb-1">Brand (optional)</span>
+        <input value={brand} onChange={e => setBrand(e.target.value)} placeholder="e.g. Fage" className="input" />
+      </label>
+
+      <div>
+        <span className="eyebrow block mb-1.5">Nutrition is</span>
+        <div className="grid grid-cols-3 gap-1.5">
+          {BASIS_OPTIONS.map(b => (
+            <button
+              key={b.id}
+              type="button"
+              onClick={() => setBasis(b.id)}
+              className={`min-h-[36px] rounded-xl text-xs font-bold border transition-all ${
+                basis === b.id
+                  ? 'bg-cobalt-500/15 border-cobalt-500/40 text-cobalt-500'
+                  : 'bg-slate-100 dark:bg-ink-inset border-slate-200 dark:border-line text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              {b.label}
+            </button>
+          ))}
+        </div>
       </div>
-      <p className="eyebrow">Per serving</p>
+
+      {basis === 'serving' && (
+        <div className="grid grid-cols-2 gap-3">
+          <label className="block">
+            <span className="eyebrow block mb-1">Serving name</span>
+            <input value={servingName} onChange={e => setServingName(e.target.value)} placeholder="e.g. 1 pot" className="input" />
+          </label>
+          <div>
+            <NumberInput label="Serving size" value={servingAmt} onChange={setServingAmt} placeholder="optional" />
+            <div className="flex gap-1 mt-1.5">
+              {(['g', 'ml'] as const).map(u => (
+                <button
+                  key={u}
+                  type="button"
+                  onClick={() => setServingUnit(u)}
+                  className={`flex-1 min-h-[36px] rounded-lg text-xs font-bold border transition-all ${
+                    servingUnit === u
+                      ? 'bg-cobalt-500/15 border-cobalt-500/40 text-cobalt-500'
+                      : 'bg-slate-100 dark:bg-ink-inset border-slate-200 dark:border-line text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {u}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <p className="eyebrow">{perLabel}</p>
       <div className="grid grid-cols-2 gap-3">
         <NumberInput label="Protein" value={protein} onChange={setProtein} suffix="g" placeholder="0" />
         <NumberInput label="Carbs" value={carbs} onChange={setCarbs} suffix="g" placeholder="0" />
@@ -489,12 +595,12 @@ function ManualView({
         </button>
       )}
 
-      <MealPicker meal={meal} setMeal={setMeal} />
-
       <div>
-        <span className="eyebrow block mb-1.5">Servings</span>
-        <Stepper value={qty} onChange={setQty} step={0.5} min={0.5} suffix="×" />
+        <span className="eyebrow block mb-1.5">How much you had</span>
+        <AmountPicker spec={spec} value={pick} onChange={setPick} />
       </div>
+
+      <MealPicker meal={meal} setMeal={setMeal} />
 
       <label className="flex items-center gap-2.5 cursor-pointer select-none">
         <input type="checkbox" checked={saveAsFrequent} onChange={e => setSaveAsFrequent(e.target.checked)} className="w-4 h-4 accent-cobalt-500" />
@@ -507,13 +613,13 @@ function ManualView({
           disabled={!valid || busy}
           onClick={() => onSubmit({
             food: {
-              name: name.trim(), brand: brand.trim() || undefined, servingSize: serving.trim() || undefined,
+              name: name.trim(), brand: brand.trim() || undefined, servingSize,
               caloriesPerServing: Number(cals), proteinPerServing: Number(protein) || 0,
               carbsPerServing: carbs === '' ? undefined : Number(carbs),
               fatPerServing: fat === '' ? undefined : Number(fat),
               fibrePerServing: fibre === '' ? undefined : Number(fibre),
             },
-            saveAsFrequent, meal, quantity: qty,
+            saveAsFrequent, meal, portion: spec, pick,
           })}
           className="btn-primary flex-1"
         >
@@ -533,28 +639,17 @@ function ConfirmView({
   defaultMeal: MealCategory;
   busy: boolean;
   onBack: () => void;
-  onSubmit: (v: { quantity: number; meal: MealCategory; grams?: number }) => void;
+  onSubmit: (v: { pick: AmountPick; meal: MealCategory }) => void;
 }) {
-  const servingGrams = candidate.servingGrams;
-  const canWeigh = !!servingGrams && servingGrams > 0;
-
-  // Two ways to say how much you ate. Weighing is the accurate one, so it
-  // leads whenever we know what a serving weighs.
-  const [byWeight, setByWeight] = useState(canWeigh);
-  const [qty, setQty] = useState(1);
-  const [grams, setGrams] = useState(servingGrams ?? 100);
-  const [gramStep, setGramStep] = useState(10);
+  const [pick, setPick] = useState<AmountPick>(
+    () => candidate.initialPick ?? defaultPick(candidate.portion));
   const [meal, setMeal] = useState<MealCategory>(defaultMeal);
 
-  // Everything downstream works in serving multiples, so weight just converts.
-  const effectiveQty = byWeight && canWeigh ? grams / servingGrams! : qty;
-
-  const cals = Math.round(candidate.caloriesPerServing * effectiveQty);
-  const protein = Math.round(candidate.proteinPerServing * effectiveQty * 10) / 10;
-  const carbs = candidate.carbsPerServing != null
-    ? Math.round(candidate.carbsPerServing * effectiveQty * 10) / 10 : null;
-  const fat = candidate.fatPerServing != null
-    ? Math.round(candidate.fatPerServing * effectiveQty * 10) / 10 : null;
+  const m = multiplier(candidate.portion, pick);
+  const cals = Math.round(candidate.caloriesPerServing * m);
+  const protein = Math.round(candidate.proteinPerServing * m * 10) / 10;
+  const carbs = candidate.carbsPerServing != null ? Math.round(candidate.carbsPerServing * m * 10) / 10 : null;
+  const fat = candidate.fatPerServing != null ? Math.round(candidate.fatPerServing * m * 10) / 10 : null;
 
   return (
     <div className="space-y-4">
@@ -584,57 +679,9 @@ function ConfirmView({
         )}
       </div>
 
-      {/* How much? */}
       <div>
-        <div className="flex items-center justify-between mb-1.5">
-          <span className="eyebrow">Amount</span>
-          {canWeigh && (
-            <div className="flex bg-slate-100 dark:bg-ink-inset rounded-lg p-0.5 gap-0.5">
-              {([['Weight', true], ['Servings', false]] as const).map(([label, w]) => (
-                <button
-                  key={label}
-                  onClick={() => setByWeight(w)}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors ${
-                    byWeight === w
-                      ? 'bg-white dark:bg-ink-elevated text-slate-900 dark:text-white shadow-sm'
-                      : 'text-slate-500 dark:text-slate-400'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {byWeight && canWeigh ? (
-          <div className="space-y-2">
-            <Stepper value={grams} onChange={setGrams} step={gramStep} min={gramStep} suffix="g" />
-            <div className="flex items-center gap-1.5">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mr-0.5">Step</span>
-              {[1, 10, 50, 100].map(st => (
-                <button
-                  key={st}
-                  onClick={() => setGramStep(st)}
-                  className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-all border ${
-                    gramStep === st
-                      ? 'bg-cobalt-500/15 border-cobalt-500/40 text-cobalt-500'
-                      : 'bg-slate-100 dark:bg-ink-inset border-slate-200 dark:border-line text-slate-500 dark:text-slate-400'
-                  }`}
-                >
-                  {st}g
-                </button>
-              ))}
-            </div>
-            <p className="text-[11px] text-slate-400 dark:text-slate-500">
-              {candidate.servingSize
-                ? `Serving is ${servingGrams}g — ${candidate.servingSize}`
-                : `Serving is ${servingGrams}g`}
-            </p>
-          </div>
-        ) : (
-          <Stepper value={qty} onChange={setQty} step={0.5} min={0.5} suffix="×" />
-        )}
+        <span className="eyebrow block mb-1.5">How much</span>
+        <AmountPicker spec={candidate.portion} value={pick} onChange={setPick} />
       </div>
 
       <MealPicker meal={meal} setMeal={setMeal} />
@@ -642,12 +689,8 @@ function ConfirmView({
       <div className="flex gap-2 pt-1">
         <button onClick={onBack} className="btn-ghost flex-1">Back</button>
         <button
-          disabled={busy}
-          onClick={() => onSubmit({
-            quantity: effectiveQty,
-            meal,
-            grams: byWeight && canWeigh ? grams : undefined,
-          })}
+          disabled={busy || !(m > 0)}
+          onClick={() => onSubmit({ pick, meal })}
           className="btn-primary flex-1"
         >
           {busy ? 'Logging…' : 'Log food'}

@@ -248,6 +248,49 @@ export type FoodSource =
   | 'barcode_scan'
   | 'external_database';
 
+/** Unit a food is measured in: grams for solids, millilitres for liquids. */
+export type BaseUnit = 'g' | 'ml';
+
+/** A named way to measure a food — "1 breast" = 150 g, or egg "Medium" = 50 g. */
+export interface NamedPortion {
+  id: string;
+  label: string;
+  /** size of this portion, in the food's baseUnit */
+  amount: number;
+}
+
+/**
+ * How a food can be measured. The food's stored nutrition describes ONE
+ * serving of `servingAmount` (in `baseUnit`), and every unit choice reduces to
+ * a multiple of that serving — so totals, saved meals and copy-day never need
+ * to know which unit was picked. Pure helpers live in utils/portion.ts.
+ */
+export interface PortionSpec {
+  baseUnit: BaseUnit;
+  servingAmount: number;
+  servingLabel?: string;
+  portions?: NamedPortion[];
+  /** Offer only the named portions (eggs by size) rather than free weight. */
+  portionsOnly?: boolean;
+  /** Unit selected by default: 'base', 'hundred', or a portion id. */
+  defaultUnit?: string;
+}
+
+/** Nutrition for one serving. */
+export interface PerServing {
+  calories: number;
+  protein: number;
+  carbs?: number;
+  fat?: number;
+  fibre?: number;
+}
+
+/** The unit and quantity picked when logging, e.g. { unit: 'base', qty: 173 }. */
+export interface AmountPick {
+  unit: string;
+  qty: number;
+}
+
 /**
  * A single logged food. IMPORTANT: this is a SNAPSHOT — the nutrition numbers
  * are copied in at log time and never reference a live SavedFood/external
@@ -266,10 +309,19 @@ export interface FoodLog {
   fibre?: number;         // grams
   servingSize?: string;   // human label, e.g. "1 scoop (30g)"
   quantity: number;       // multiplier applied to the base serving
-  /** Weight of ONE base serving in grams, when known. Lets the entry be
-   *  re-edited by weight rather than by serving multiplier. */
+  /** How this food can be measured — lets it be re-edited in the same units. */
+  portion?: PortionSpec;
+  /** The unit and quantity chosen when it was logged. */
+  pick?: AmountPick;
+  /**
+   * Exact per-serving nutrition at log time. Totals above are rounded to 0.1,
+   * so dividing them back by a small multiplier (1 g of a per-100 g food is
+   * ×0.01) would amplify that rounding ×100. Read this instead when present.
+   */
+  perServing?: PerServing;
+  /** @deprecated legacy (pre-portion) — read via utils/portion, never written */
   servingGrams?: number;
-  /** Total grams actually consumed, when the user logged by weight. */
+  /** @deprecated legacy (pre-portion) — read via utils/portion, never written */
   grams?: number;
   loggedAt: number;       // unix ms
   source: FoodSource;
@@ -295,7 +347,9 @@ export interface SavedFood {
   fatPerServing?: number;
   fibrePerServing?: number;
   servingSize?: string;   // human label for one serving
-  servingGrams?: number;  // weight of one serving in grams, when known
+  portion?: PortionSpec;
+  /** @deprecated legacy — superseded by portion */
+  servingGrams?: number;
   barcode?: string;
   usageCount: number;
   lastUsedAt: number;
@@ -352,6 +406,10 @@ export interface RecentFood {
   fatPerServing?: number;
   fibrePerServing?: number;
   servingSize?: string;
+  portion?: PortionSpec;
+  /** The amount logged last time — re-logging starts here. */
+  lastPick?: AmountPick;
+  /** @deprecated legacy — superseded by portion */
   servingGrams?: number;
   savedFoodId?: string;
   barcode?: string;

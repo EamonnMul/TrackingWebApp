@@ -124,6 +124,7 @@ export default function SavedMealSheet({
               fat: c.fat != null ? Math.round(c.fat * (c.quantity || 1) * 10) / 10 : undefined,
               fibre: c.fibre != null ? Math.round(c.fibre * (c.quantity || 1) * 10) / 10 : undefined,
               servingSize: c.servingSize, quantity: c.quantity || 1,
+              perServing: { calories: c.calories || 0, protein: c.protein || 0, carbs: c.carbs, fat: c.fat, fibre: c.fibre },
               loggedAt: now, source: 'saved_meal', savedFoodId: c.savedFoodId,
             }));
             await logManyFoods(date, logs);

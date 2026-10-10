@@ -5,6 +5,8 @@
  */
 import {
   FoodLog,
+  RecentFood,
+  PerServing,
   MealComponent,
   NutritionEntry,
   NutritionTarget,
@@ -245,4 +247,48 @@ export function weeklyRecommendation(args: {
     parts.push('Both protein and calories have room to tighten. Pick one to focus on this week.');
   }
   return parts.join(' ');
+}
+
+// ─── Per-serving recovery ────────────────────────────────────────────────────
+
+/**
+ * The per-serving nutrition a log was made from. Prefers the exact values
+ * stored at log time; only older logs fall back to dividing the (rounded)
+ * totals by the multiplier, where multipliers were never tiny.
+ */
+export function perServingOf(log: FoodLog): PerServing {
+  if (log.perServing) return log.perServing;
+  const q = log.quantity || 1;
+  return {
+    calories: round(log.calories / q),
+    protein: round(log.protein / q),
+    carbs: log.carbs != null ? round(log.carbs / q) : undefined,
+    fat: log.fat != null ? round(log.fat / q) : undefined,
+    fibre: log.fibre != null ? round(log.fibre / q) : undefined,
+  };
+}
+
+/** Build the Recents entry for a just-logged food. Pure — tested directly. */
+export function recentFromLog(log: FoodLog, now: number): RecentFood {
+  const ps = perServingOf(log);
+  return {
+    name: log.name,
+    brand: log.brand,
+    caloriesPerServing: ps.calories,
+    proteinPerServing: ps.protein,
+    carbsPerServing: ps.carbs,
+    fatPerServing: ps.fat,
+    fibrePerServing: ps.fibre,
+    // Pre-portion weighed logs overwrote servingSize with the meal's weight
+    // ("173g"); the per-serving values describe the base serving, so use that.
+    servingSize: !log.portion && log.grams != null && log.servingGrams
+      ? `${log.servingGrams}g`
+      : log.servingSize,
+    portion: log.portion,
+    lastPick: log.pick,
+    servingGrams: log.servingGrams,
+    savedFoodId: log.savedFoodId,
+    barcode: log.barcode,
+    lastUsedAt: now,
+  };
 }

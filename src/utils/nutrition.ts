@@ -12,6 +12,7 @@ import {
 } from 'firebase/firestore';
 import { db, auth } from '../firebase';
 import { getTodayString } from './storage';
+import { recentFromLog } from './nutritionCalc';
 import {
   NutritionEntry, FoodLog, SavedFood, SavedMeal, NutritionTarget, RecentFood,
 } from '../types';
@@ -211,27 +212,7 @@ async function saveRecents(foods: RecentFood[]): Promise<void> {
 
 /** Push a just-logged food to the front of the recents list (deduped). */
 async function pushRecentFromLog(log: FoodLog): Promise<void> {
-  // Convert the snapshot back to per-serving values for re-use.
-  const q = log.quantity || 1;
-  const recent: RecentFood = {
-    name: log.name,
-    brand: log.brand,
-    caloriesPerServing: q ? round(log.calories / q) : log.calories,
-    proteinPerServing: q ? round(log.protein / q) : log.protein,
-    carbsPerServing: log.carbs != null ? round(log.carbs / q) : undefined,
-    fatPerServing: log.fat != null ? round(log.fat / q) : undefined,
-    fibrePerServing: log.fibre != null ? round(log.fibre / q) : undefined,
-    // When the log was made by weight its servingSize reads like "173g", which
-    // describes that one meal, not the base serving the per-serving values above
-    // refer to. Fall back to the base weight so label and numbers agree.
-    servingSize: log.grams != null && log.servingGrams
-      ? `${log.servingGrams}g`
-      : log.servingSize,
-    servingGrams: log.servingGrams,
-    savedFoodId: log.savedFoodId,
-    barcode: log.barcode,
-    lastUsedAt: Date.now(),
-  };
+  const recent = recentFromLog(log, Date.now());
   const key = recentKey(recent);
   const existing = await getRecents();
   const deduped = existing.filter(r => recentKey(r) !== key);

@@ -5,8 +5,10 @@ import {
 } from 'lucide-react';
 import {
   ScreenLoader, ProgressRing, StatTile, Sparkline, EmptyState, SectionLabel,
-  BottomSheet, Stepper,
+  BottomSheet,
 } from '../components/ui';
+import AmountPicker from '../components/nutrition/AmountPicker';
+import { resolveLogPortion, multiplier, logAmountText, SERVINGS } from '../utils/portion';
 import AddFoodSheet from '../components/nutrition/AddFoodSheet';
 import SavedMealSheet from '../components/nutrition/SavedMealSheet';
 import NutritionTargetSheet from '../components/nutrition/NutritionTargetSheet';
@@ -20,11 +22,11 @@ import {
 import { addDaysLocal } from '../utils/habitStreak';
 import {
   sumFoodLogs, remaining, pctOfTarget, averageTotals, round,
-  calcLoggingStreak, calcProteinStreak,
+  calcLoggingStreak, calcProteinStreak, perServingOf,
 } from '../utils/nutritionCalc';
 import {
   NutritionEntry, NutritionTarget, FoodLog, MealCategory, MEAL_CATEGORIES,
-  WeightEntry, WeightUnit,
+  WeightEntry, WeightUnit, AmountPick,
 } from '../types';
 
 const MEAL_LABELS: Record<MealCategory, string> = {
@@ -306,10 +308,11 @@ export default function NutritionScreen() {
                     >
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                          {it.quantity !== 1 ? `${it.quantity}× ` : ''}{it.name}
+                          {it.name}
                         </p>
-                        <p className="tabular text-xs text-slate-500 dark:text-slate-400">
-                          {Math.round(it.calories)} kcal · {round(it.protein)}g protein
+                        <p className="flex gap-1 min-w-0 tabular text-xs text-slate-500 dark:text-slate-400">
+                          <span className="shrink-0">{Math.round(it.calories)} kcal · {round(it.protein)}g protein</span>
+                          {(() => { const a = logAmountText(it); return a ? <span className="truncate">· {a}</span> : null; })()}
                         </p>
                       </div>
                     </button>
@@ -436,49 +439,49 @@ function EditLogSheet({
   onSave: (logId: string, patch: Partial<FoodLog>) => void;
   onDelete: (logId: string) => void;
 }) {
-  const [qty, setQty] = useState(1);
-  const [grams, setGrams] = useState(100);
-  const [gramStep, setGramStep] = useState(10);
-  const [byWeight, setByWeight] = useState(false);
+  const [pick, setPick] = useState<AmountPick>({ unit: SERVINGS, qty: 1 });
   const [meal, setMeal] = useState<MealCategory>('breakfast');
 
   useEffect(() => {
     if (!log) return;
-    setQty(log.quantity || 1);
+    setPick(resolveLogPortion(log).pick);
     setMeal(log.meal);
-    const canWeigh = !!log.servingGrams && log.servingGrams > 0;
-    setByWeight(canWeigh);
-    setGrams(log.grams ?? (canWeigh ? Math.round(log.servingGrams! * (log.quantity || 1)) : 100));
   }, [log]);
 
   if (!log) return null;
   const current = log; // non-null capture so closures keep the narrowing
+  // Older logs predate portions; this rebuilds their units from what they stored.
+  const { spec } = resolveLogPortion(current);
 
-  // Per-serving derived from the snapshot so we can rescale on quantity change.
-  const baseQty = current.quantity || 1;
-  const perCal = current.calories / baseQty;
-  const perPro = current.protein / baseQty;
-  const perCarbs = current.carbs != null ? current.carbs / baseQty : undefined;
-  const perFat = current.fat != null ? current.fat / baseQty : undefined;
-  const perFibre = current.fibre != null ? current.fibre / baseQty : undefined;
+  // Exact per-serving values when stored; older logs recover them from totals.
+  const ps = perServingOf(current);
+  const perCal = ps.calories;
+  const perPro = ps.protein;
+  const perCarbs = ps.carbs;
+  const perFat = ps.fat;
+  const perFibre = ps.fibre;
 
-  const canWeigh = !!current.servingGrams && current.servingGrams > 0;
-  const effQty = byWeight && canWeigh ? grams / current.servingGrams! : qty;
-
-  const newCal = Math.round(perCal * effQty);
-  const newPro = round(perPro * effQty);
+  const m = multiplier(spec, pick);
+  const newCal = Math.round(perCal * m);
+  const newPro = round(perPro * m);
 
   function save() {
+    if (!(m > 0)) return;
     const patch: Partial<FoodLog> = {
-      quantity: effQty, meal,
-      calories: Math.round(perCal * effQty),
-      protein: round(perPro * effQty),
-      grams: byWeight && canWeigh ? grams : undefined,
-      servingSize: byWeight && canWeigh ? `${grams}g` : current.servingSize,
+      quantity: m, meal, pick,
+      calories: Math.round(perCal * m),
+      protein: round(perPro * m),
+      // Saving migrates a legacy log onto the portion model.
+      portion: spec,
+      servingSize: current.portion ? current.servingSize : (spec?.servingLabel ?? current.servingSize),
+      grams: undefined,
+      // Lock in per-serving values so repeated edits never re-derive from
+      // re-rounded totals and drift.
+      perServing: ps,
     };
-    if (perCarbs != null) patch.carbs = round(perCarbs * effQty);
-    if (perFat != null) patch.fat = round(perFat * effQty);
-    if (perFibre != null) patch.fibre = round(perFibre * effQty);
+    if (perCarbs != null) patch.carbs = round(perCarbs * m);
+    if (perFat != null) patch.fat = round(perFat * m);
+    if (perFibre != null) patch.fibre = round(perFibre * m);
     onSave(current.id, patch);
   }
 
@@ -490,7 +493,7 @@ function EditLogSheet({
           <button onClick={() => { if (confirm('Delete this item?')) onDelete(current.id); }} className="btn-secondary px-4 text-red-400">
             <Trash2 size={15} />
           </button>
-          <button onClick={save} className="btn-primary flex-1">Save</button>
+          <button onClick={save} disabled={!(m > 0)} className="btn-primary flex-1">Save</button>
         </div>
       }
     >
@@ -500,64 +503,23 @@ function EditLogSheet({
           <div><span className="tabular text-xl font-extrabold text-cobalt-500">{newPro}</span><span className="text-xs font-bold text-slate-500 ml-1">g protein</span></div>
         </div>
         <div>
-          <div className="flex items-center justify-between mb-1.5">
-            <span className="eyebrow">Amount</span>
-            {canWeigh && (
-              <div className="flex bg-slate-100 dark:bg-ink-inset rounded-lg p-0.5 gap-0.5">
-                {([['Weight', true], ['Servings', false]] as const).map(([label, w]) => (
-                  <button
-                    key={label}
-                    onClick={() => setByWeight(w)}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors ${
-                      byWeight === w
-                        ? 'bg-white dark:bg-ink-elevated text-slate-900 dark:text-white shadow-sm'
-                        : 'text-slate-500 dark:text-slate-400'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-          {byWeight && canWeigh ? (
-            <div className="space-y-2">
-              <Stepper value={grams} onChange={setGrams} step={gramStep} min={gramStep} suffix="g" />
-              <div className="flex items-center gap-1.5">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mr-0.5">Step</span>
-                {[1, 10, 50, 100].map(st => (
-                  <button
-                    key={st}
-                    onClick={() => setGramStep(st)}
-                    className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-all border ${
-                      gramStep === st
-                        ? 'bg-cobalt-500/15 border-cobalt-500/40 text-cobalt-500'
-                        : 'bg-slate-100 dark:bg-ink-inset border-slate-200 dark:border-line text-slate-500 dark:text-slate-400'
-                    }`}
-                  >
-                    {st}g
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <Stepper value={qty} onChange={setQty} step={0.5} min={0.5} suffix="×" />
-          )}
+          <span className="eyebrow block mb-1.5">How much</span>
+          <AmountPicker spec={spec} value={pick} onChange={setPick} />
         </div>
         <div>
           <span className="eyebrow block mb-1.5">Meal</span>
           <div className="grid grid-cols-4 gap-1.5">
-            {MEAL_CATEGORIES.map(m => (
+            {MEAL_CATEGORIES.map(mc => (
               <button
-                key={m}
-                onClick={() => setMeal(m)}
+                key={mc}
+                onClick={() => setMeal(mc)}
                 className={`py-2 rounded-xl text-xs font-bold capitalize transition-all border ${
-                  meal === m
+                  meal === mc
                     ? 'bg-cobalt-500/15 border-cobalt-500/40 text-cobalt-500'
                     : 'bg-slate-100 dark:bg-ink-inset border-slate-200 dark:border-line text-slate-500 dark:text-slate-400'
                 }`}
               >
-                {m}
+                {mc}
               </button>
             ))}
           </div>

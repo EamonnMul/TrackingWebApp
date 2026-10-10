@@ -28,6 +28,9 @@
  * Generated file. To regenerate, see the CoFID extraction script in the scratchpad.
  */
 
+import { PortionSpec, NamedPortion } from '../types';
+import { pieceLabel, gramsInLabel, BASE } from '../utils/portion';
+
 export interface StarterFood {
   id: string;
   name: string;
@@ -159,12 +162,12 @@ export const STARTER_FOODS: StarterFood[] = [
     cofidCode: "18-390", cofidName: "Venison, meat only, raw",
     note: "meat only, raw, edible portion" },
   { id: "cofid-12-937-23", name: "Egg, whole", category: "protein",
-    servingLabel: "1 large (50g)", servingGrams: 50,
+    servingLabel: "1 medium (50g)", servingGrams: 50,
     calories: 66, protein: 6.3, carbs: 0, fat: 4.5, fibre: 0,
     cofidCode: "12-937", cofidName: "Eggs, chicken, whole, raw",
     note: "whole egg, edible portion (not weighed with shell); CoFID egg rows have no 'weighed with shell' variant" },
   { id: "cofid-12-938-24", name: "Egg white", category: "protein",
-    servingLabel: "1 large (33g)", servingGrams: 33,
+    servingLabel: "1 medium (33g)", servingGrams: 33,
     calories: 14, protein: 3.6, carbs: 0, fat: 0, fibre: 0,
     cofidCode: "12-938", cofidName: "Eggs, chicken, white, raw",
     note: "egg white only, edible portion (not weighed with shell)" },
@@ -589,4 +592,87 @@ export function searchStarterFoods(query: string, limit = 25): StarterFood[] {
     return as - bs || a.name.length - b.name.length;
   });
   return hits.slice(0, limit);
+}
+
+// ─── Portion units ───────────────────────────────────────────────────────────
+//
+// Every entry above stores nutrition for ONE serving of `servingGrams`. These
+// specs say what units to offer when logging it. Liquids are measured in ml:
+// their serving was weighed as e.g. 258 g for 250 ml, so the per-serving
+// nutrition already accounts for density and no runtime conversion is needed.
+
+/**
+ * UK egg sizes, edible portion (shell removed). Size bands are by weight in
+ * shell — small <53 g, medium 53–63 g, large 63–73 g — and roughly 89% of an
+ * egg is edible; the white is about 65% of the edible part. Medium (50 g) is
+ * the serving the CoFID-derived numbers above describe.
+ */
+const EGG_SIZES: NamedPortion[] = [
+  { id: 'small', label: 'Small', amount: 42 },
+  { id: 'medium', label: 'Medium', amount: 50 },
+  { id: 'large', label: 'Large', amount: 60 },
+];
+const EGG_WHITE_SIZES: NamedPortion[] = [
+  { id: 'small', label: 'Small', amount: 27 },
+  { id: 'medium', label: 'Medium', amount: 33 },
+  { id: 'large', label: 'Large', amount: 39 },
+];
+
+const MILK: PortionSpec = {
+  baseUnit: 'ml', servingAmount: 250, servingLabel: 'Glass (250 ml)',
+  portions: [{ id: 'glass', label: 'Glass', amount: 250 }],
+  defaultUnit: BASE,
+};
+
+const PORTION_OVERRIDES: Record<string, PortionSpec> = {
+  'cofid-12-937-23': {
+    baseUnit: 'g', servingAmount: 50, servingLabel: '1 medium egg',
+    portions: EGG_SIZES, portionsOnly: true, defaultUnit: 'medium',
+  },
+  'cofid-12-938-24': {
+    baseUnit: 'g', servingAmount: 33, servingLabel: '1 medium egg white',
+    portions: EGG_WHITE_SIZES, portionsOnly: true, defaultUnit: 'medium',
+  },
+  'cofid-12-938-25': {
+    baseUnit: 'ml', servingAmount: 100, servingLabel: '100 ml', defaultUnit: BASE,
+  },
+  'cofid-12-596-26': MILK,
+  'cofid-12-313-27': MILK,
+  'cofid-12-307-28': MILK,
+  // Olive oil is poured, so ml; 1 tbsp = 15 ml ≈ 13.7 g, matching the 13.5 g serving.
+  'cofid-17-038-106': {
+    baseUnit: 'ml', servingAmount: 15, servingLabel: '1 tbsp (15 ml)',
+    portions: [{ id: 'tbsp', label: '1 tbsp', amount: 15 }, { id: 'tsp', label: '1 tsp', amount: 5 }],
+    defaultUnit: 'tbsp',
+  },
+};
+
+/** How to measure a library food when logging it. */
+export function starterPortion(f: StarterFood): PortionSpec {
+  const override = PORTION_OVERRIDES[f.id];
+  if (override) return override;
+  const piece = pieceLabel(f.servingLabel);
+  return {
+    baseUnit: 'g',
+    servingAmount: f.servingGrams,
+    servingLabel: f.servingLabel,
+    portions: piece ? [{ id: 'serving', label: piece, amount: f.servingGrams }] : [],
+    // Meat and fish get weighed; bread, fruit, spoonfuls, rashers and tins
+    // get counted.
+    defaultUnit: piece && (f.category !== 'protein' || /rasher|slice|tin/i.test(piece))
+      ? 'serving' : BASE,
+  };
+}
+
+/**
+ * The library food an old, unit-less recent was logged from — same name and
+ * same serving weight, so its per-serving values still describe this serving
+ * and it can safely adopt the library's current units.
+ */
+export function libraryFoodForLegacy(
+  name: string, servingGrams?: number, servingSize?: string,
+): StarterFood | undefined {
+  const g = servingGrams ?? gramsInLabel(servingSize);
+  if (g == null) return undefined;
+  return STARTER_FOODS.find(f => f.name === name && Math.abs(f.servingGrams - g) < 0.01);
 }

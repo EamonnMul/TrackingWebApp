@@ -9,6 +9,7 @@ import {
   mealComponentTotals, savedMealTotals, hitProteinTarget, withinCalorieTarget,
   averageTotals, scaleServing, weeklyRecommendation,
   caloriesFromMacros, streakFromDates, calcLoggingStreak, calcProteinStreak,
+  perServingOf, recentFromLog,
 } from './nutritionCalc';
 import { FoodLog, NutritionEntry, NutritionTarget, SavedMeal, MealComponent } from '../types';
 
@@ -226,5 +227,39 @@ describe('weeklyRecommendation', () => {
     });
     assert.match(msg, /Stay the course/);
     assert.doesNotMatch(msg, /fail|bad|cheat|guilt/i);
+  });
+});
+
+describe('per-serving recovery (recents + edits)', () => {
+  // Oats, entered per 100 g, logged at 1 g: the multiplier is 0.01, and the
+  // stored totals are rounded to 0.1. Dividing those back used to store
+  // 10 g protein / 10 g fat per 100 g instead of 13.5 / 8.1.
+  const oats1g: FoodLog = {
+    id: 'o', name: 'Oats', meal: 'breakfast', quantity: 0.01, loggedAt: 0, source: 'manual',
+    calories: 3.9, protein: 0.1, carbs: 0.6, fat: 0.1, fibre: 0,
+    perServing: { calories: 389, protein: 13.5, carbs: 60, fat: 8.1, fibre: 0.4 },
+  };
+  test('recent keeps the exact per-100 g values, not ones amplified from rounded totals', () => {
+    const r = recentFromLog(oats1g, 123);
+    assert.equal(r.caloriesPerServing, 389);
+    assert.equal(r.proteinPerServing, 13.5);
+    assert.equal(r.fatPerServing, 8.1);
+    assert.equal(r.fibrePerServing, 0.4);
+    assert.equal(r.lastUsedAt, 123);
+  });
+  test('perServingOf prefers stored values', () => {
+    assert.equal(perServingOf(oats1g).protein, 13.5);
+  });
+  test('older logs without perServing still recover from totals', () => {
+    const legacy: FoodLog = { ...oats1g, perServing: undefined, quantity: 2, protein: 27, calories: 778 };
+    assert.equal(perServingOf(legacy).protein, 13.5);
+    assert.equal(perServingOf(legacy).calories, 389);
+  });
+  test('legacy weighed log: recent label is the base serving, not the meal weight', () => {
+    const legacy: FoodLog = {
+      id: 'c', name: 'Chicken', meal: 'lunch', quantity: 173 / 150, loggedAt: 0, source: 'external_database',
+      calories: 183.4, protein: 41.5, servingGrams: 150, grams: 173, servingSize: '173g',
+    };
+    assert.equal(recentFromLog(legacy, 0).servingSize, '150g');
   });
 });
