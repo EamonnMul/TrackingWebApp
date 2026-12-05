@@ -1,10 +1,9 @@
 import { useMemo } from 'react';
 import {
-  ChevronLeft, ChevronRight, Plus, Dumbbell, Footprints, Check, Play, Moon,
+  ChevronLeft, ChevronRight, Plus, Dumbbell, Check, Play, Moon,
 } from 'lucide-react';
-import { WorkoutPlan, PlannedRun } from '../../types';
+import { WorkoutPlan } from '../../types';
 import { addDaysLocal } from '../../utils/habitStreak';
-import { RUN_TYPES } from './RunPlanSheet';
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -25,29 +24,24 @@ function dayNum(dateStr: string): string {
 }
 
 /**
- * The week planner. Shows lifting and running side by side for each day so a
- * hybrid week is legible at a glance — which is the whole point of planning
- * ahead rather than deciding session by session.
+ * The week planner: workouts and rest days for each day, so the week is
+ * legible at a glance rather than decided session by session.
  */
 export default function ScheduleView({
-  anchorDate, today, plans, runs, restDates, onToggleRest,
+  anchorDate, today, plans, restDates, onToggleRest,
   onPrevWeek, onNextWeek, onThisWeek,
-  onAddWorkout, onAddRun, onStartWorkout, onEditRun, onCompleteRun,
+  onAddWorkout, onStartWorkout,
 }: {
   anchorDate: string;
   today: string;
   plans: WorkoutPlan[];
-  runs: PlannedRun[];
   restDates: ReadonlySet<string>;
   onToggleRest: (date: string) => void;
   onPrevWeek: () => void;
   onNextWeek: () => void;
   onThisWeek: () => void;
   onAddWorkout: (date: string) => void;
-  onAddRun: (date: string) => void;
   onStartWorkout: (p: WorkoutPlan) => void;
-  onEditRun: (r: PlannedRun) => void;
-  onCompleteRun: (r: PlannedRun) => void;
 }) {
   const start = weekStart(anchorDate);
   const days = useMemo(
@@ -56,25 +50,23 @@ export default function ScheduleView({
   );
 
   const byDate = useMemo(() => {
-    const map: Record<string, { plans: WorkoutPlan[]; runs: PlannedRun[] }> = {};
-    for (const d of days) map[d] = { plans: [], runs: [] };
+    const map: Record<string, { plans: WorkoutPlan[] }> = {};
+    for (const d of days) map[d] = { plans: [] };
     for (const p of plans) if (p.date && map[p.date]) map[p.date].plans.push(p);
-    for (const r of runs) if (map[r.date]) map[r.date].runs.push(r);
     return map;
-  }, [days, plans, runs]);
+  }, [days, plans]);
 
   // Week summary — the numbers you actually plan against.
   const totals = useMemo(() => {
-    let sessions = 0, km = 0, done = 0;
+    let sessions = 0, done = 0, rest = 0;
     for (const d of days) {
       const c = byDate[d];
-      sessions += c.plans.length + c.runs.length;
-      km += c.runs.reduce((s, r) => s + r.distanceKm, 0);
-      done += c.plans.filter(p => p.status === 'done').length
-            + c.runs.filter(r => r.status === 'done').length;
+      sessions += c.plans.length;
+      done += c.plans.filter(p => p.status === 'done').length;
+      if (restDates.has(d)) rest++;
     }
-    return { sessions, km: Math.round(km * 10) / 10, done };
-  }, [days, byDate]);
+    return { sessions, done, rest };
+  }, [days, byDate, restDates]);
 
   const inThisWeek = weekStart(today) === start;
   const [sy, sm, sd] = start.split('-').map(Number);
@@ -104,7 +96,7 @@ export default function ScheduleView({
         <div className="card flex divide-x divide-slate-200 dark:divide-line py-2.5">
           {[
             ['Sessions', String(totals.sessions)],
-            ['Planned km', totals.km ? String(totals.km) : '—'],
+            ['Rest days', String(totals.rest)],
             ['Done', `${totals.done}/${totals.sessions}`],
           ].map(([label, value]) => (
             <div key={label} className="flex-1 text-center">
@@ -121,7 +113,7 @@ export default function ScheduleView({
           const cell = byDate[d];
           const isToday = d === today;
           const isPast = d < today;
-          const empty = cell.plans.length === 0 && cell.runs.length === 0;
+          const empty = cell.plans.length === 0;
           const rest = restDates.has(d);
           return (
             <div
@@ -156,13 +148,6 @@ export default function ScheduleView({
                 >
                   <Dumbbell size={15} />
                 </button>
-                <button
-                  onClick={() => onAddRun(d)}
-                  className="btn-icon relative before:absolute before:-inset-1.5"
-                  aria-label={`Plan run for ${dayLabel(d)} ${dayNum(d)}`}
-                >
-                  <Footprints size={15} />
-                </button>
               </div>
 
               {!empty && (
@@ -194,33 +179,6 @@ export default function ScheduleView({
                     </div>
                   ))}
 
-                  {cell.runs.map(r => (
-                    <div key={r.id} className="flex items-center gap-2.5 px-3.5 py-2.5">
-                      <Footprints size={13} className="text-success-500 shrink-0" />
-                      <button onClick={() => onEditRun(r)} className="flex-1 min-w-0 text-left">
-                        <p className={`text-sm font-semibold truncate ${
-                          r.status === 'done'
-                            ? 'line-through text-slate-400 dark:text-slate-500'
-                            : 'text-slate-900 dark:text-white'}`}>
-                          <span className="tabular">{r.distanceKm}</span> km ·{' '}
-                          {RUN_TYPES.find(t => t.id === r.runType)?.label ?? r.runType}
-                        </p>
-                        {r.notes && (
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{r.notes}</p>
-                        )}
-                      </button>
-                      {r.status === 'done' ? (
-                        <span className="chip-success"><Check size={10} strokeWidth={3} /> Done</span>
-                      ) : (
-                        <button
-                          onClick={() => onCompleteRun(r)}
-                          className="chip-accent px-3 py-2 active:scale-95 transition-transform"
-                        >
-                          <Check size={10} strokeWidth={3} /> Log
-                        </button>
-                      )}
-                    </div>
-                  ))}
                 </div>
               )}
             </div>

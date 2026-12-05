@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  ChevronLeft, ChevronRight, Dumbbell, Footprints, Flame, Beef, Scale, Trophy, Snowflake, ArrowUp, ArrowDown,
+  ChevronLeft, ChevronRight, Dumbbell, Flame, Beef, Scale, Trophy, Snowflake, ArrowUp, ArrowDown,
 } from 'lucide-react';
 import { ScreenLoader, SectionLabel, EmptyState } from '../components/ui';
 import { getTodayString } from '../utils/storage';
@@ -51,7 +51,6 @@ export default function RecapScreen() {
 
   const input = {
     sets: activity.sets,
-    runs: activity.runs,
     nutrition: activity.nutrition.map(n => {
       const t = sumFoodLogs(n.items);
       return { date: n.date, calories: t.calories, protein: t.protein };
@@ -66,7 +65,7 @@ export default function RecapScreen() {
   const weekPRs = (lifetime?.recentPRs ?? []).filter(p => p.date >= week && p.date <= addDaysLocal(week, 6));
   const streak = computeStreak(activeDates(activity), new Set(activity.restDates), today);
 
-  const nothing = now.sets === 0 && now.runs === 0 && now.daysTracked === 0;
+  const nothing = now.sets === 0 && now.daysTracked === 0;
   const line = now.daysTracked > 0 && target
     ? weeklyRecommendation({
         avgCalories: now.avgCalories ?? 0, avgProtein: now.avgProtein ?? 0,
@@ -100,7 +99,7 @@ export default function RecapScreen() {
       </div>
 
       {nothing ? (
-        <EmptyState icon={Dumbbell} title="Nothing logged this week" hint="Log a set, a run or a meal and it shows up here." />
+        <EmptyState icon={Dumbbell} title="Nothing logged this week" hint="Log a set or a meal and it shows up here." />
       ) : (
         <>
           <div className="card-elevated p-4">
@@ -112,7 +111,7 @@ export default function RecapScreen() {
             <div className="grid grid-cols-2 gap-2">
               <Tile icon={Dumbbell} label="Sessions" value={now.sessions} prev={before.sessions} />
               <Tile icon={Dumbbell} label="Volume" value={now.volumeKg} prev={before.volumeKg} unit="kg" />
-              <Tile icon={Footprints} label="Distance" value={now.km} prev={before.km} unit="km" />
+              <Tile icon={Dumbbell} label="Sets" value={now.sets} prev={before.sets} />
               <Tile icon={Trophy} label="Personal bests" value={now.prs} prev={before.prs} />
             </div>
           </section>
@@ -166,7 +165,6 @@ export default function RecapScreen() {
 function trainingLine(w: WeekNumbers): string {
   const parts: string[] = [];
   if (w.sessions) parts.push(`${w.sessions} lifting session${w.sessions !== 1 ? 's' : ''}`);
-  if (w.runs) parts.push(`${w.km} km over ${w.runs} run${w.runs !== 1 ? 's' : ''}`);
   if (!parts.length) return 'A quiet week. Log a session to get it moving.';
   const pr = w.prs ? ` ${w.prs} personal best${w.prs !== 1 ? 's' : ''}.` : '';
   return `${parts.join(' and ')}.${pr}`;

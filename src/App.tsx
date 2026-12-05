@@ -137,7 +137,7 @@ function SignInPage({ dark, onToggleTheme }: { dark: boolean; onToggleTheme: () 
 
       <div className="text-center mb-12 animate-fade-in">
         <p className="eyebrow text-slate-400 dark:text-slate-500 mb-3">
-          Strength · Running · Nutrition
+          Strength · Habits · Nutrition
         </p>
         <h1 className="text-5xl font-black tracking-tight text-slate-900 dark:text-white leading-[0.95]">
           Training<br />

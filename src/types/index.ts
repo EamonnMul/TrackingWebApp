@@ -19,28 +19,6 @@ export interface FidgetRecord {
   afterDinner: boolean;
 }
 
-export interface RunEntry {
-  id: string;
-  date: string;
-  distanceKm: number;
-  // Strava fields
-  source?: 'manual' | 'strava';
-  stravaId?: string;
-  movingTimeSecs?: number;
-  elevationGainM?: number;
-  avgHeartRate?: number;
-}
-
-export interface StravaConnection {
-  athleteId: number;
-  athleteName?: string;
-  accessToken: string;
-  refreshToken: string;
-  tokenExpiry: number; // unix ms
-  connectedAt: number;
-  lastSync?: number;
-}
-
 export interface GratitudeEntry {
   id: string;
   date: string;
@@ -206,26 +184,6 @@ export interface WorkoutTemplate {
 export interface RestDay {
   date: string;   // 'YYYY-MM-DD'
   createdAt: number;
-}
-
-/** How a planned run is meant to feel — drives colour and sort emphasis. */
-export type RunType = 'easy' | 'long' | 'tempo' | 'intervals' | 'recovery';
-
-/**
- * A run scheduled in advance. Mirrors WorkoutPlan's lifecycle (planned → done)
- * so the schedule can treat lifting and running uniformly.
- */
-export interface PlannedRun {
-  id: string;
-  date: string;              // 'YYYY-MM-DD' — planned runs are always dated
-  distanceKm: number;
-  runType: RunType;
-  notes?: string;
-  status: 'planned' | 'done';
-  createdAt: number;
-  completedAt?: number;
-  /** id of the RunEntry created when this was marked done */
-  loggedRunId?: string;
 }
 
 export interface WorkoutPlan {

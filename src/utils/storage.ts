@@ -8,7 +8,7 @@ import {
 } from 'firebase/firestore';
 import { ref as storageRef, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import { db, auth, storage } from '../firebase';
-import { DayWorkout, WorkoutSet, FidgetRecord, RunEntry, PlannedRun, RestDay, GratitudeEntry, Exercise, Habit, HabitEntry, HabitRewardGoal, WeightEntry, WeightGoal, WeightUnit, StravaConnection, Todo, FutureMeMessage, WorkoutPlan, WorkoutTemplate, PlannedExercise, Routine } from '../types';
+import { DayWorkout, WorkoutSet, FidgetRecord, RestDay, GratitudeEntry, Exercise, Habit, HabitEntry, HabitRewardGoal, WeightEntry, WeightGoal, WeightUnit, Todo, FutureMeMessage, WorkoutPlan, WorkoutTemplate, PlannedExercise, Routine } from '../types';
 
 export const DEFAULT_EXERCISE_ID = 'default';
 export const DEFAULT_EXERCISE_NAME = 'Incline Dumbbell Press';
@@ -189,21 +189,6 @@ export async function saveFidgetRecord(record: FidgetRecord): Promise<void> {
 export async function getAllFidgetRecords(): Promise<FidgetRecord[]> {
   const snap = await getDocs(userCol('fidget'));
   return snap.docs.map(d => d.data() as FidgetRecord);
-}
-
-// ─── Runs ─────────────────────────────────────────────────────────────────────
-
-export async function getAllRuns(): Promise<RunEntry[]> {
-  const snap = await getDocs(userCol('runs'));
-  return snap.docs.map(d => d.data() as RunEntry);
-}
-
-export async function saveRun(run: RunEntry): Promise<void> {
-  await setDoc(userDoc('runs', run.id), run);
-}
-
-export async function deleteRun(id: string): Promise<void> {
-  await deleteDoc(userDoc('runs', id));
 }
 
 // ─── Gratitude ────────────────────────────────────────────────────────────────
@@ -543,22 +528,6 @@ export async function saveWorkoutPlan(plan: WorkoutPlan): Promise<void> {
 
 export async function deleteWorkoutPlan(id: string): Promise<void> {
   await deleteDoc(userDoc('workoutPlans', id));
-}
-
-// ─── Planned runs ─────────────────────────────────────────────────────────────
-
-export async function getAllPlannedRuns(): Promise<PlannedRun[]> {
-  const snap = await getDocs(userCol('plannedRuns'));
-  return snap.docs.map(d => d.data() as PlannedRun);
-}
-
-export async function savePlannedRun(run: PlannedRun): Promise<void> {
-  // Strip undefined — Firestore rejects it (same idiom as saveHabit).
-  await setDoc(userDoc('plannedRuns', run.id), JSON.parse(JSON.stringify(run)));
-}
-
-export async function deletePlannedRun(id: string): Promise<void> {
-  await deleteDoc(userDoc('plannedRuns', id));
 }
 
 // ─── Rest days ────────────────────────────────────────────────────────────────

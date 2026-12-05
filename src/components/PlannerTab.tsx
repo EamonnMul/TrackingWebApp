@@ -6,16 +6,14 @@ import {
   saveSetForExercise, getAllExercises, saveExercise,
   getTodayString,
   DEFAULT_EXERCISE_ID,
-  getAllPlannedRuns, savePlannedRun, saveRun,
   getAllRestDays, saveRestDay, deleteRestDay,
 } from '../utils/storage';
-import { WorkoutPlan, PlannedExercise, WorkoutSet, Exercise, PlannedRun, RunEntry } from '../types';
+import { WorkoutPlan, PlannedExercise, WorkoutSet, Exercise } from '../types';
 import ScheduleView, { weekStart } from './planner/ScheduleView';
 import { checkPR, prMessage } from '../utils/records';
 import { notePR } from '../utils/activity';
 import { getAllWorkoutsForExercise } from '../utils/storage';
 import { Trophy } from 'lucide-react';
-import RunPlanSheet from './planner/RunPlanSheet';
 import { addDaysLocal } from '../utils/habitStreak';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -401,12 +399,8 @@ export default function PlannerTab() {
   // Planning mode is the default: what's coming up matters more than a
   // flat backlog of everything ever planned.
   const [view, setView] = useState<View>('schedule');
-  const [plannedRuns, setPlannedRuns] = useState<PlannedRun[]>([]);
   const [restDates, setRestDates] = useState<Set<string>>(new Set());
   const [anchorDate, setAnchorDate] = useState(getTodayString());
-  const [runSheetDate, setRunSheetDate] = useState<string | null>(null);
-  const [editingRun, setEditingRun] = useState<PlannedRun | null>(null);
-  const [loggingRun, setLoggingRun] = useState<PlannedRun | null>(null);
   // Personal bests from the workout just finished, shown until dismissed.
   const [finishedPRs, setFinishedPRs] = useState<string[]>([]);
   const [builderDate, setBuilderDate] = useState<string | undefined>(undefined);
@@ -421,13 +415,8 @@ export default function PlannerTab() {
 
   async function load() {
     try {
-      const [all, runs] = await Promise.all([
-        getAllWorkoutPlans(),
-        // Degrade to an empty plan rather than blanking the whole planner.
-        getAllPlannedRuns().catch(() => [] as PlannedRun[]),
-      ]);
+      const all = await getAllWorkoutPlans();
       setPlans(all.sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '') || b.createdAt - a.createdAt));
-      setPlannedRuns(runs);
       const rest = await getAllRestDays().catch(() => []);
       setRestDates(new Set(rest.map(r => r.date)));
     } catch (e) {
@@ -453,38 +442,6 @@ export default function PlannerTab() {
         return next;
       });
     }
-  }
-
-  async function reloadRuns() {
-    setPlannedRuns(await getAllPlannedRuns().catch(() => [] as PlannedRun[]));
-  }
-
-  /**
-   * Mark a planned run done and write a real RunEntry, so planned training
-   * flows into the same running history as everything else.
-   *
-   * Idempotent: a run that already produced a RunEntry is never logged twice,
-   * and the plan is flipped only after the entry is safely written.
-   */
-  async function handleCompleteRun(run: PlannedRun, actualKm: number) {
-    if (run.loggedRunId) return;            // already logged — don't double-count
-    const km = Math.round(actualKm * 100) / 100;
-    if (!isFinite(km) || km <= 0) throw new Error('invalid distance');
-
-    const entry: RunEntry = {
-      id: crypto.randomUUID(),
-      date: run.date,
-      distanceKm: km,
-      source: 'manual',
-    };
-    await saveRun(entry);
-    await savePlannedRun({
-      ...run,
-      status: 'done',
-      completedAt: Date.now(),
-      loggedRunId: entry.id,
-    });
-    await reloadRuns();
   }
 
   async function handleSave(plan: WorkoutPlan) {
@@ -583,36 +540,15 @@ export default function PlannerTab() {
           anchorDate={anchorDate}
           today={today}
           plans={plans}
-          runs={plannedRuns}
           restDates={restDates}
           onToggleRest={toggleRest}
           onPrevWeek={() => setAnchorDate(d => addDaysLocal(weekStart(d), -7))}
           onNextWeek={() => setAnchorDate(d => addDaysLocal(weekStart(d), 7))}
           onThisWeek={() => setAnchorDate(today)}
           onAddWorkout={(d) => { setEditing(undefined); setBuilderDate(d); setReturnTo('schedule'); setView('builder'); }}
-          onAddRun={(d) => { setEditingRun(null); setRunSheetDate(d); }}
           onStartWorkout={(p) => { setActiveWorkout(p); setReturnTo('schedule'); setView('active'); }}
-          onEditRun={(r) => { setEditingRun(r); setRunSheetDate(r.date); }}
-          onCompleteRun={(r) => setLoggingRun(r)}
         />
 
-        <RunPlanSheet
-          open={runSheetDate !== null}
-          onClose={() => { setRunSheetDate(null); setEditingRun(null); }}
-          date={runSheetDate ?? today}
-          existing={editingRun}
-          onSaved={reloadRuns}
-        />
-
-        <RunPlanSheet
-          open={loggingRun !== null}
-          onClose={() => setLoggingRun(null)}
-          date={loggingRun?.date ?? today}
-          existing={loggingRun}
-          mode="log"
-          onSaved={reloadRuns}
-          onLog={handleCompleteRun}
-        />
       </div>
     );
   }

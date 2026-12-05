@@ -129,14 +129,12 @@ export interface Milestone {
 export interface MilestoneStats {
   totalSets: number;
   heaviestKg: number;
-  bestMonthKm: number;
   daysLogged: number;
   streak: number;
 }
 
 const SET_STEPS = [100, 250, 500, 1000, 2500, 5000];
 const WEIGHT_STEPS = [60, 80, 100, 120, 140, 160, 180, 200];
-const KM_STEPS = [50, 100, 150, 200, 300];
 const DAY_STEPS = [7, 30, 100, 200, 365];
 const STREAK_STEPS = [7, 14, 30, 60, 100, 200, 365];
 
@@ -145,7 +143,6 @@ export function milestonesReached(s: MilestoneStats): Milestone[] {
   const out: Milestone[] = [];
   for (const n of SET_STEPS) if (s.totalSets >= n) out.push({ id: `sets-${n}`, label: `${n.toLocaleString()} sets logged` });
   for (const n of WEIGHT_STEPS) if (s.heaviestKg >= n) out.push({ id: `kg-${n}`, label: `First ${n} kg lift` });
-  for (const n of KM_STEPS) if (s.bestMonthKm >= n) out.push({ id: `km-${n}`, label: `${n} km in a month` });
   for (const n of DAY_STEPS) if (s.daysLogged >= n) out.push({ id: `days-${n}`, label: `${n} days logged` });
   for (const n of STREAK_STEPS) if (s.streak >= n) out.push({ id: `streak-${n}`, label: `${n}-day streak` });
   return out;
@@ -169,21 +166,10 @@ export function nextMilestones(s: MilestoneStats): Milestone[] {
   return out;
 }
 
-/** Highest kilometres run in any calendar month. */
-export function bestMonthKm(runs: { date: string; distanceKm: number }[]): number {
-  const byMonth: Record<string, number> = {};
-  for (const r of runs) {
-    const m = r.date.slice(0, 7);
-    byMonth[m] = (byMonth[m] ?? 0) + r.distanceKm;
-  }
-  return Math.max(0, ...Object.values(byMonth));
-}
-
 // ─── Weekly recap ────────────────────────────────────────────────────────────
 
 export interface WeekInput {
   sets: { date: string; weight: number; reps: number }[];
-  runs: { date: string; distanceKm: number }[];
   nutrition: { date: string; calories: number; protein: number }[];
   weights: { date: string; kg: number }[];
   prs: { date: string }[];
@@ -193,8 +179,6 @@ export interface WeekNumbers {
   sessions: number;   // days with at least one set
   sets: number;
   volumeKg: number;   // Σ weight × reps
-  km: number;
-  runs: number;
   avgCalories: number | null;
   avgProtein: number | null;
   daysTracked: number;
@@ -209,7 +193,6 @@ export function weekNumbers(input: WeekInput, weekStart: string): WeekNumbers {
   const inWeek = (d: string) => d >= weekStart && d <= end;
 
   const sets = input.sets.filter(s => inWeek(s.date));
-  const runs = input.runs.filter(r => inWeek(r.date));
   const food = input.nutrition.filter(n => inWeek(n.date) && n.calories > 0);
 
   const sortedW = [...input.weights].sort((a, b) => a.date.localeCompare(b.date));
@@ -220,8 +203,6 @@ export function weekNumbers(input: WeekInput, weekStart: string): WeekNumbers {
     sessions: new Set(sets.map(s => s.date)).size,
     sets: sets.length,
     volumeKg: Math.round(sets.reduce((a, s) => a + s.weight * s.reps, 0)),
-    km: Math.round(runs.reduce((a, r) => a + r.distanceKm, 0) * 10) / 10,
-    runs: runs.length,
     avgCalories: food.length ? Math.round(food.reduce((a, n) => a + n.calories, 0) / food.length) : null,
     avgProtein: food.length ? Math.round(food.reduce((a, n) => a + n.protein, 0) / food.length) : null,
     daysTracked: food.length,

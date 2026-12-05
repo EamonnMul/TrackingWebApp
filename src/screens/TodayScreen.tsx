@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Plus, Check, Zap, Trash2, ChevronDown, Sun, Repeat2, Lightbulb,
-  Flame, Footprints, Scale, Dumbbell, Beef, ChevronRight, CalendarCheck,
+  Flame, Scale, Dumbbell, Beef, ChevronRight, CalendarCheck,
   Snowflake, Trophy, CalendarDays, BarChart3, Heart, Play, Target, Link2,
 } from 'lucide-react';
 import {
@@ -24,7 +24,7 @@ import { sumFoodLogs, pctOfTarget, remaining } from '../utils/nutritionCalc';
 import {
   Todo, Habit, HabitEntry, HabitCompletion, RecurrenceRule,
   WeightEntry, WeightGoal, WeightUnit, NutritionEntry, NutritionTarget,
-  WorkoutPlan, PlannedRun,
+  WorkoutPlan,
 } from '../types';
 import {
   deriveStreakState,
@@ -94,13 +94,12 @@ interface Snapshot {
   weights: WeightEntry[];     // sorted ascending by date
   weightGoal: WeightGoal | null;
   weightUnit: WeightUnit;
-  runKmWeek: number;
+  sessionsWeek: number;
   setsWeek: number;
   nutritionEntry: NutritionEntry | null;
   nutritionTarget: NutritionTarget | null;
   /** all of today's planned sessions, done or not */
   todayPlans: WorkoutPlan[];
-  todayRuns: PlannedRun[];
   /** last ~120 days, for the streak */
   activity: RecentActivity | null;
   /** true once weight tracking is in use, so a missing weigh-in is worth a nudge */
@@ -180,7 +179,7 @@ export default function TodayScreen() {
       setLifetime(lt);
       const st = computeStreak(activeDates(snapshot.activity!), new Set(snapshot.activity!.restDates), today);
       const reached = milestonesReached({
-        totalSets: lt.totalSets, heaviestKg: lt.heaviestKg, bestMonthKm: lt.bestMonthKm,
+        totalSets: lt.totalSets, heaviestKg: lt.heaviestKg,
         daysLogged: lt.daysLogged, streak: st.streak,
       });
       const seen = await getSeenMilestones();
@@ -241,18 +240,17 @@ export default function TodayScreen() {
         if (!cancelled) {
           setSnapshot({
             weights, weightGoal, weightUnit,
-            runKmWeek: activity.runs.filter(r => thisWeek(r.date)).reduce((a, r) => a + r.distanceKm, 0),
+            sessionsWeek: new Set(activity.sets.filter(x => thisWeek(x.date)).map(x => x.date)).size,
             setsWeek: activity.sets.filter(x => thisWeek(x.date)).length,
             nutritionEntry: activity.nutrition.find(n => n.date === today) ?? null,
             nutritionTarget,
             todayPlans: activity.plans.filter(p => p.date === today),
-            todayRuns: activity.plannedRuns.filter(r => r.date === today),
             activity,
             tracksWeight: weights.length > 0 || !!weightGoal,
           });
         }
       } catch {
-        if (!cancelled) setSnapshot({ weights: [], weightGoal: null, weightUnit: 'kg', runKmWeek: 0, setsWeek: 0, nutritionEntry: null, nutritionTarget: null, todayPlans: [], todayRuns: [], activity: null, tracksWeight: false });
+        if (!cancelled) setSnapshot({ weights: [], weightGoal: null, weightUnit: 'kg', sessionsWeek: 0, setsWeek: 0, nutritionEntry: null, nutritionTarget: null, todayPlans: [], activity: null, tracksWeight: false });
       }
     })();
     return () => { cancelled = true; };
@@ -546,14 +544,13 @@ export default function TodayScreen() {
 
   // One clear next action: today's planned session first, then a habit, then a task.
   const nextPlan = snapshot?.todayPlans.find(p => p.status === 'planned');
-  const nextRun = !nextPlan ? snapshot?.todayRuns.find(r => r.status === 'planned') : undefined;
-  const nextHabit = !nextPlan && !nextRun ? habits.find(h => !isHabitDone(h, habitEntries[h.id])) : undefined;
-  const nextTask = !nextPlan && !nextRun && !nextHabit ? todayTodos.find(t => !t.done) : undefined;
+  const nextHabit = !nextPlan ? habits.find(h => !isHabitDone(h, habitEntries[h.id])) : undefined;
+  const nextTask = !nextPlan && !nextHabit ? todayTodos.find(t => !t.done) : undefined;
 
   // The one ring for the whole day.
   const weighedToday = !!snapshot?.weights.some(w => w.date === today);
   const proteinToday = snapshot?.nutritionEntry ? sumFoodLogs(snapshot.nutritionEntry.items).protein : 0;
-  const planned = [...(snapshot?.todayPlans ?? []), ...(snapshot?.todayRuns ?? [])];
+  const planned = snapshot?.todayPlans ?? [];
   const items = dailyItems({
     habitsDone, habitsTotal: habits.length,
     protein: snapshot?.nutritionTarget ? { eaten: proteinToday, target: snapshot.nutritionTarget.protein } : null,
@@ -573,7 +570,7 @@ export default function TodayScreen() {
   }
   const weekPRs = lifetime?.recentPRs.filter(p => p.date >= getWeekStartLocal(today)) ?? [];
   const nextUp = lifetime ? nextMilestones({
-    totalSets: lifetime.totalSets, heaviestKg: lifetime.heaviestKg, bestMonthKm: lifetime.bestMonthKm,
+    totalSets: lifetime.totalSets, heaviestKg: lifetime.heaviestKg,
     daysLogged: lifetime.daysLogged, streak: streak.streak,
   }).slice(0, 2) : [];
 
@@ -636,13 +633,6 @@ export default function TodayScreen() {
                     Planned workout · {nextPlan.exercises.length} exercise{nextPlan.exercises.length !== 1 ? 's' : ''}
                   </p>
                 </>
-              ) : nextRun ? (
-                <>
-                  <p className="text-[15px] font-bold text-slate-900 dark:text-white truncate">
-                    <span className="tabular">{nextRun.distanceKm}</span> km {nextRun.runType} run
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Planned run</p>
-                </>
               ) : nextHabit ? (
                 <>
                   <p className="text-[15px] font-bold text-slate-900 dark:text-white truncate">
@@ -669,7 +659,7 @@ export default function TodayScreen() {
                 </>
               )}
             </div>
-            {(nextPlan || nextRun) ? (
+            {nextPlan ? (
               <button
                 onClick={() => navigate('/plan')}
                 aria-label="Open today's plan"
@@ -729,7 +719,7 @@ export default function TodayScreen() {
         <div className="flex gap-2">
           <SkeletonTile /><SkeletonTile /><SkeletonTile />
         </div>
-      ) : (snapshot.weights.length > 0 || snapshot.runKmWeek > 0 || snapshot.setsWeek > 0) && (
+      ) : (snapshot.weights.length > 0 || snapshot.setsWeek > 0) && (
         <div className="flex gap-2">
           {latestWeight && (
             <StatTile
@@ -755,10 +745,9 @@ export default function TodayScreen() {
             </StatTile>
           )}
           <StatTile
-            icon={Footprints}
-            label="Run · wk"
-            value={snapshot.runKmWeek.toFixed(1)}
-            unit="km"
+            icon={CalendarCheck}
+            label="Sessions · wk"
+            value={String(snapshot.sessionsWeek)}
           />
           <StatTile
             icon={Dumbbell}
@@ -791,7 +780,7 @@ export default function TodayScreen() {
       )}
 
       {/* ── Today's training plan → Planner ─────────────────────────────────── */}
-      {snapshot && (snapshot.todayPlans.some(p => p.status === 'planned') || snapshot.todayRuns.some(r => r.status === 'planned')) && (
+      {snapshot?.todayPlans.some(p => p.status === 'planned') && (
         <section>
           <SectionLabel right={<ChevronRight size={14} className="text-slate-300 dark:text-slate-600" />}>
             Planned today
@@ -809,15 +798,6 @@ export default function TodayScreen() {
                 <span className="text-[11px] text-slate-400 shrink-0">
                   {p.exercises.length} exercise{p.exercises.length !== 1 ? 's' : ''}
                 </span>
-              </div>
-            ))}
-            {snapshot.todayRuns.filter(r => r.status === 'planned').map(r => (
-              <div key={r.id} className="flex items-center gap-2.5">
-                <Footprints size={13} className="text-success-500 shrink-0" />
-                <span className="flex-1 min-w-0 text-sm font-semibold text-slate-900 dark:text-white truncate">
-                  <span className="tabular">{r.distanceKm}</span> km {r.runType} run
-                </span>
-                <CalendarCheck size={12} className="text-slate-300 dark:text-slate-600 shrink-0" />
               </div>
             ))}
           </button>

@@ -1,6 +1,6 @@
 /**
- * Bounded reads for the daily loop. Home used to download every workout, run
- * and weigh-in on each open, which grows forever; these read only a recent
+ * Bounded reads for the daily loop. Home used to download every workout and
+ * weigh-in on each open, which grows forever; these read only a recent
  * window. All-time numbers (total sets, heaviest lift, past PBs) are computed
  * by one full scan at most once a day and cached in users/{uid}/config/lifetimeStats.
  */
@@ -9,14 +9,13 @@ import {
 } from 'firebase/firestore';
 import { db, auth } from '../firebase';
 import {
-  DayWorkout, Exercise, Habit, HabitEntry, NutritionEntry, PlannedRun,
-  RestDay, RunEntry, WeightEntry, WorkoutPlan, WorkoutSet,
+  DayWorkout, Exercise, Habit, HabitEntry, NutritionEntry,
+  RestDay, WeightEntry, WorkoutPlan, WorkoutSet,
 } from '../types';
 import { DEFAULT_EXERCISE_ID, DEFAULT_EXERCISE_NAME } from './storage';
 import { addDaysLocal } from './habitStreak';
 import { prEvents, PREvent } from './records';
 export type { PREvent } from './records';
-import { bestMonthKm } from './engagement';
 
 function uid() { return auth.currentUser!.uid; }
 const col = (...path: string[]) => collection(db, 'users', uid(), ...path);
@@ -41,7 +40,6 @@ export interface RecentActivity {
   since: string;
   exercises: Exercise[];
   sets: DatedSet[];
-  runs: RunEntry[];
   weights: WeightEntry[];
   nutrition: NutritionEntry[];
   habits: Habit[];
@@ -49,7 +47,6 @@ export interface RecentActivity {
   habitDates: string[];
   restDates: string[];
   plans: WorkoutPlan[];
-  plannedRuns: PlannedRun[];
 }
 
 function habitEntryDone(e: HabitEntry): boolean {
@@ -62,15 +59,13 @@ function habitEntryDone(e: HabitEntry): boolean {
 
 export async function loadRecentActivity(today: string, days = 120): Promise<RecentActivity> {
   const since = addDaysLocal(today, -days);
-  const [exercises, runs, weights, nutrition, habits, rest, plans, plannedRuns] = await Promise.all([
+  const [exercises, weights, nutrition, habits, rest, plans] = await Promise.all([
     safe(getDocs(col('exercises')).then(s => s.docs.map(d => d.data() as Exercise)), [] as Exercise[]),
-    safe(getDocs(query(col('runs'), where('date', '>=', since))).then(s => s.docs.map(d => d.data() as RunEntry)), [] as RunEntry[]),
     safe(datedSince<WeightEntry>(col('weightEntries'), since), []),
     safe(datedSince<NutritionEntry>(col('nutritionEntries'), since), []),
     safe(getDocs(col('habits')).then(s => s.docs.map(d => d.data() as Habit)), [] as Habit[]),
     safe(datedSince<RestDay>(col('restDays'), since), []),
     safe(getDocs(query(col('workoutPlans'), where('date', '>=', since))).then(s => s.docs.map(d => d.data() as WorkoutPlan)), [] as WorkoutPlan[]),
-    safe(getDocs(query(col('plannedRuns'), where('date', '>=', since))).then(s => s.docs.map(d => d.data() as PlannedRun)), [] as PlannedRun[]),
   ]);
 
   const exList: Exercise[] = [
@@ -94,16 +89,15 @@ export async function loadRecentActivity(today: string, days = 120): Promise<Rec
   const habitDates = entryLists.flat().filter(habitEntryDone).map(e => e.date);
 
   return {
-    since, exercises: exList, sets, runs, weights, nutrition,
-    habits: activeHabits, habitDates, restDates: rest.map(r => r.date), plans, plannedRuns,
+    since, exercises: exList, sets, weights, nutrition,
+    habits: activeHabits, habitDates, restDates: rest.map(r => r.date), plans,
   };
 }
 
-/** Days you did something: lifted, ran, ate (logged), weighed in or ticked a habit. */
+/** Days you did something: lifted, ate (logged), weighed in or ticked a habit. */
 export function activeDates(a: RecentActivity): Set<string> {
   const s = new Set<string>();
   a.sets.forEach(x => s.add(x.date));
-  a.runs.forEach(x => s.add(x.date));
   a.weights.forEach(x => s.add(x.date));
   a.nutrition.filter(n => n.items.length > 0).forEach(x => s.add(x.date));
   a.habitDates.forEach(d => s.add(d));
@@ -116,7 +110,6 @@ export interface LifetimeStats {
   computedOn: string;
   totalSets: number;
   heaviestKg: number;
-  bestMonthKm: number;
   daysLogged: number;
   /** most recent personal bests, newest first */
   recentPRs: PREvent[];
@@ -128,9 +121,8 @@ async function computeLifetime(today: string): Promise<LifetimeStats> {
     { id: DEFAULT_EXERCISE_ID, name: DEFAULT_EXERCISE_NAME, createdAt: 0 },
     ...exercises.filter(e => e.id !== DEFAULT_EXERCISE_ID),
   ];
-  const [workoutLists, runs, weights, nutrition] = await Promise.all([
+  const [workoutLists, weights, nutrition] = await Promise.all([
     Promise.all(exList.map(e => safe(getDocs(workoutCol(e.id)).then(s => s.docs.map(d => d.data() as DayWorkout)), [] as DayWorkout[]))),
-    safe(getDocs(col('runs')).then(s => s.docs.map(d => d.data() as RunEntry)), [] as RunEntry[]),
     safe(getDocs(col('weightEntries')).then(s => s.docs.map(d => d.data() as WeightEntry)), [] as WeightEntry[]),
     safe(getDocs(col('nutritionEntries')).then(s => s.docs.map(d => d.data() as NutritionEntry)), [] as NutritionEntry[]),
   ]);
@@ -138,7 +130,6 @@ async function computeLifetime(today: string): Promise<LifetimeStats> {
   const allSets = workoutLists.flat().flatMap(w => w.sets);
   const days = new Set<string>();
   workoutLists.flat().filter(w => w.sets.length).forEach(w => days.add(w.date));
-  runs.forEach(r => days.add(r.date));
   weights.forEach(w => days.add(w.date));
   nutrition.filter(n => n.items.length).forEach(n => days.add(n.date));
 
@@ -150,7 +141,6 @@ async function computeLifetime(today: string): Promise<LifetimeStats> {
     computedOn: today,
     totalSets: allSets.length,
     heaviestKg: allSets.reduce((m, s) => Math.max(m, s.weight), 0),
-    bestMonthKm: Math.round(bestMonthKm(runs) * 10) / 10,
     daysLogged: days.size,
     recentPRs: prs,
   };

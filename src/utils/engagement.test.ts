@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test, describe } from 'node:test';
 import {
   dailyItems, computeStreak, milestonesReached, newMilestones, nextMilestones,
-  bestMonthKm, weekNumbers, pctChange, MAX_FREEZES,
+  weekNumbers, pctChange, MAX_FREEZES,
 } from './engagement';
 import { estimated1RM, checkPR, prMessage, prEvents } from './records';
 import { addDaysLocal } from './habitStreak';
@@ -107,12 +107,12 @@ describe('computeStreak — forgiving', () => {
 });
 
 describe('milestones', () => {
-  const stats = { totalSets: 260, heaviestKg: 102.5, bestMonthKm: 60, daysLogged: 31, streak: 8 };
+  const stats = { totalSets: 260, heaviestKg: 102.5, daysLogged: 31, streak: 8 };
   test('reached', () => {
     const ids = milestonesReached(stats).map(m => m.id);
     assert.ok(ids.includes('sets-250') && !ids.includes('sets-500'));
     assert.ok(ids.includes('kg-100') && !ids.includes('kg-120'));
-    assert.ok(ids.includes('km-50') && ids.includes('days-30') && ids.includes('streak-7'));
+    assert.ok(ids.includes('days-30') && ids.includes('streak-7'));
   });
   test('only unseen ones are new', () => {
     const fresh = newMilestones(milestonesReached(stats), new Set(['sets-100', 'sets-250', 'kg-60', 'kg-80']));
@@ -124,13 +124,6 @@ describe('milestones', () => {
     assert.ok(next.includes('120 kg lift — 18 kg to go'));
     assert.ok(next.includes('500 sets — 240 to go'));
   });
-  test('best month km', () => {
-    assert.equal(bestMonthKm([
-      { date: '2026-05-01', distanceKm: 10 }, { date: '2026-05-20', distanceKm: 30 },
-      { date: '2026-06-02', distanceKm: 25 },
-    ]), 40);
-    assert.equal(bestMonthKm([]), 0);
-  });
 });
 
 describe('weekNumbers', () => {
@@ -140,7 +133,6 @@ describe('weekNumbers', () => {
       { date: '2026-06-22', weight: 100, reps: 5 }, { date: '2026-06-22', weight: 100, reps: 5 },
       { date: '2026-06-24', weight: 60, reps: 10 }, { date: '2026-06-15', weight: 100, reps: 5 },
     ],
-    runs: [{ date: '2026-06-23', distanceKm: 5.2 }, { date: '2026-06-28', distanceKm: 10 }],
     nutrition: [
       { date: '2026-06-22', calories: 2400, protein: 180 },
       { date: '2026-06-23', calories: 2200, protein: 160 },
@@ -154,8 +146,6 @@ describe('weekNumbers', () => {
     assert.equal(w.sessions, 2);
     assert.equal(w.sets, 3);
     assert.equal(w.volumeKg, 1600);
-    assert.equal(w.km, 15.2);
-    assert.equal(w.runs, 2);
     assert.equal(w.avgCalories, 2300);
     assert.equal(w.avgProtein, 170);
     assert.equal(w.daysTracked, 2);
@@ -163,7 +153,7 @@ describe('weekNumbers', () => {
     assert.equal(w.prs, 1);
   });
   test('empty week', () => {
-    const w = weekNumbers({ sets: [], runs: [], nutrition: [], weights: [], prs: [] }, ws);
+    const w = weekNumbers({ sets: [], nutrition: [], weights: [], prs: [] }, ws);
     assert.equal(w.avgCalories, null);
     assert.equal(w.weightChangeKg, null);
   });

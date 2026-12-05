@@ -5,7 +5,6 @@ import {
   getAllWorkoutsForExercise,
   getWorkoutByDateForExercise,
   deleteSetForExercise,
-  getAllRuns,
   getAllHabitEntriesForHabit,
   getAllGratitudeEntries,
   saveGratitudeEntry,
@@ -35,14 +34,13 @@ import {
   unitToKg,
 } from '../utils/storage';
 import {
-  DayWorkout, WorkoutSet, RunEntry, GratitudeEntry, Exercise, Habit, HabitEntry,
+  DayWorkout, WorkoutSet, GratitudeEntry, Exercise, Habit, HabitEntry,
   WeightEntry, WeightGoal, WeightUnit,
 } from '../types';
-import { Trophy, TrendingUp, CalendarDays, ChevronDown, Trash2, Plus, ImagePlus, X, Pencil, Link2, Link2Off, Gift, UserRound } from 'lucide-react';
+import { Trophy, TrendingUp, CalendarDays, ChevronDown, Trash2, Plus, ImagePlus, X, Pencil, Gift, UserRound } from 'lucide-react';
 import { SortableTabBar, TabDef } from '../components/SortableTabBar';
 import { estimated1RM } from '../utils/records';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import { getStravaStatus, startStravaOAuth, disconnectStrava, StravaStatus } from '../utils/strava';
+import { useNavigate } from 'react-router-dom';
 import { ScreenLoader, Sparkline, StatTile } from '../components/ui';
 
 const DEFAULT_EXERCISE: Exercise = {
@@ -53,12 +51,11 @@ const DEFAULT_EXERCISE: Exercise = {
 
 const ALL_EXERCISES_ID = 'all';
 
-type ProgressTab = 'lifting' | 'running' | 'habits' | 'gratitude' | 'weight';
+type ProgressTab = 'lifting' | 'habits' | 'gratitude' | 'weight';
 
-const PROGRESS_TAB_IDS: ProgressTab[] = ['lifting', 'running', 'habits', 'gratitude', 'weight'];
+const PROGRESS_TAB_IDS: ProgressTab[] = ['lifting', 'habits', 'gratitude', 'weight'];
 const PROGRESS_TABS_BASE: TabDef[] = [
   { id: 'lifting', label: 'Lifting' },
-  { id: 'running', label: 'Running' },
   { id: 'habits', label: 'Habits' },
   { id: 'gratitude', label: 'Gratitude' },
   { id: 'weight', label: 'Weight' },
@@ -68,10 +65,10 @@ function loadProgressTabOrder(): TabDef[] {
   try {
     const stored = localStorage.getItem('progressTabOrder');
     if (stored) {
-      const ids: string[] = JSON.parse(stored);
-      if (ids.length === PROGRESS_TAB_IDS.length && PROGRESS_TAB_IDS.every(id => ids.includes(id))) {
-        return ids.map(id => PROGRESS_TABS_BASE.find(t => t.id === id)!);
-      }
+      // Keep the saved order for tabs that still exist; append any new ones.
+      const ids = (JSON.parse(stored) as string[]).filter(id => (PROGRESS_TAB_IDS as string[]).includes(id));
+      const missing = PROGRESS_TAB_IDS.filter(id => !ids.includes(id));
+      return [...ids, ...missing].map(id => PROGRESS_TABS_BASE.find(t => t.id === id)!);
     }
   } catch { /* ignore */ }
   return PROGRESS_TABS_BASE;
@@ -108,23 +105,6 @@ function epley1RM(weight: number, reps: number): number {
   return Math.round(weight * (1 + reps / 30));
 }
 
-function getRunsForRange(runs: RunEntry[], range: 'week' | 'month' | 'year' | 'all', today: string): RunEntry[] {
-  if (range === 'all') return runs;
-  const now = new Date(today);
-  let start: Date;
-  if (range === 'week') {
-    start = new Date(now);
-    const day = now.getDay();
-    start.setDate(now.getDate() - (day === 0 ? 6 : day - 1));
-  } else if (range === 'month') {
-    start = new Date(now.getFullYear(), now.getMonth(), 1);
-  } else {
-    start = new Date(now.getFullYear(), 0, 1);
-  }
-  const startStr = start.toISOString().split('T')[0];
-  return runs.filter(r => r.date >= startStr && r.date <= today);
-}
-
 /** Returns the active target for a given date from history, falling back to current target */
 function getTargetForDate(history: Record<string, number>, date: string, currentTarget: number): number {
   const keys = Object.keys(history).filter(d => d <= date).sort();
@@ -158,14 +138,8 @@ function compressImage(file: File, maxPx = 1200, quality = 0.82): Promise<Blob> 
 
 export default function ProgressScreen() {
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
-
-  // ── Strava connection state ─────────────────────────────────────────────────
-  const [stravaStatus, setStravaStatus] = useState<StravaStatus | null>(null);
-  const [stravaConnecting, setStravaConnecting] = useState(false);
 
   const [workouts, setWorkouts] = useState<DayWorkout[]>([]);
-  const [runs, setRuns] = useState<RunEntry[]>([]);
   const [nfMap, setNfMap] = useState<Record<string, HabitEntry>>({});
   const [gratitudeMap, setGratitudeMap] = useState<Record<string, GratitudeEntry[]>>({});
   const [showAddGratitude, setShowAddGratitude] = useState(false);
@@ -191,7 +165,6 @@ export default function ProgressScreen() {
   const [todayExerciseStatus, setTodayExerciseStatus] = useState<Record<string, boolean>>({});
   const [showPR, setShowPR] = useState(false);
   const [showCalendar, setShowCalendar] = useState(false);
-  const [runRange, setRunRange] = useState<'week' | 'month' | 'year' | 'all'>('week');
 
   // Habits
   const [allHabits, setAllHabits] = useState<Habit[]>([]);
@@ -210,9 +183,8 @@ export default function ProgressScreen() {
   useEffect(() => {
     (async () => {
       try {
-        const [allWorkouts, allRuns, nfEntries, allGratitude, target, customExercises, customHabits, goal, wEntries, unit] = await Promise.all([
+        const [allWorkouts, nfEntries, allGratitude, target, customExercises, customHabits, goal, wEntries, unit] = await Promise.all([
           getAllWorkoutsForExercise(DEFAULT_EXERCISE_ID),
-          getAllRuns(),
           getAllHabitEntriesForHabit(NF_HABIT_ID),
           getAllGratitudeEntries(),
           getDailyTarget(),
@@ -228,7 +200,6 @@ export default function ProgressScreen() {
         setTargetHistory(tHistory);
 
         setWorkouts([...allWorkouts].sort((a, b) => a.date.localeCompare(b.date)));
-        setRuns(allRuns);
 
         const nf: Record<string, HabitEntry> = {};
         nfEntries.forEach(e => { nf[e.date] = e; });
@@ -284,18 +255,6 @@ export default function ProgressScreen() {
         setLoading(false);
       }
     })();
-    // Load Strava connection status
-    getStravaStatus().then(setStravaStatus).catch(() => setStravaStatus({ connected: false }));
-
-    // Handle post-OAuth redirect params
-    if (searchParams.get('stravaConnected') === 'true') {
-      getStravaStatus().then(s => { setStravaStatus(s); setStravaConnecting(false); });
-      setSearchParams({}, { replace: true });
-    }
-    if (searchParams.get('stravaError')) {
-      setStravaConnecting(false);
-      setSearchParams({}, { replace: true });
-    }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Reload workouts when exercise changes
@@ -387,10 +346,6 @@ export default function ProgressScreen() {
     }
     return count;
   })();
-
-  // ── Running stats ──────────────────────────────────────────────────────────
-  const totalRunKm = +(runs.reduce((sum, r) => sum + r.distanceKm, 0)).toFixed(1);
-  const runDays = new Set(runs.map(r => r.date)).size;
 
   // ── Habit stats ────────────────────────────────────────────────────────────
   const habitEntries = Object.values(habitEntriesMap);
@@ -596,107 +551,6 @@ export default function ProgressScreen() {
               onDeleteSet={isAllView ? undefined : handleDeleteSet}
             />
           ) : <EmptyState text="No lifting data yet." />}
-        </>
-      )}
-
-      {/* ── Running Tab ──────────────────────────────────────────────────────── */}
-      {progressTab === 'running' && (
-        <>
-          {/* Strava connection */}
-          <div className="card px-4 py-3 flex items-center gap-3">
-            <div className="w-8 h-8 rounded-full bg-[#FC4C02]/10 flex items-center justify-center flex-shrink-0">
-              <span className="text-[#FC4C02] font-extrabold text-xs">S</span>
-            </div>
-            <div className="flex-1 min-w-0">
-              {stravaStatus === null ? (
-                <span className="text-slate-400 text-sm">Checking Strava…</span>
-              ) : stravaStatus.connected ? (
-                <>
-                  <span className="text-slate-900 dark:text-white text-sm font-semibold truncate block">{stravaStatus.athleteName}</span>
-                  <span className="text-success-500 text-xs">Connected</span>
-                </>
-              ) : (
-                <span className="text-slate-500 dark:text-slate-400 text-sm">Strava not connected</span>
-              )}
-            </div>
-            {stravaStatus?.connected ? (
-              <button
-                onClick={async () => { await disconnectStrava(); setStravaStatus({ connected: false }); }}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-ink-elevated hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/20 transition-colors"
-              >
-                <Link2Off size={13} /> Disconnect
-              </button>
-            ) : stravaStatus !== null ? (
-              <button
-                onClick={() => { setStravaConnecting(true); startStravaOAuth(); }}
-                disabled={stravaConnecting}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-white bg-[#FC4C02] hover:bg-[#e34300] disabled:opacity-60 transition-colors"
-              >
-                <Link2 size={13} /> {stravaConnecting ? 'Connecting…' : 'Connect'}
-              </button>
-            ) : null}
-          </div>
-
-          {/* Calendar — collapsible */}
-          <div className="card overflow-hidden">
-            <button onClick={() => setShowCalendar(c => !c)} className="w-full flex items-center justify-between px-4 py-3">
-              <span className="eyebrow">Calendar</span>
-              <ChevronDown size={14} className={`text-slate-400 transition-transform duration-200 ${showCalendar ? 'rotate-180' : ''}`} />
-            </button>
-            {showCalendar && (
-              <div className="px-2 pb-3">
-                <BaseCalendar
-                  onDayPress={setSelectedDate}
-                  cellStyle={ds => runs.some(r => r.date === ds) ? 'bg-fire-500 text-white' : 'bg-slate-100 dark:bg-ink-elevated text-slate-400 dark:text-slate-600'}
-                  legend={<LegendItem color="bg-fire-500" label="Run logged" />}
-                />
-              </div>
-            )}
-          </div>
-
-          {/* Range selector */}
-          <div className="card flex p-1 gap-1">
-            {(['week', 'month', 'year', 'all'] as const).map(r => (
-              <button key={r} onClick={() => setRunRange(r)}
-                className={`flex-1 py-2 rounded-xl text-[10px] font-semibold capitalize transition-colors ${
-                  runRange === r ? 'bg-cobalt-500 text-white' : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300'
-                }`}>
-                {r === 'all' ? 'All Time' : r === 'week' ? 'This Week' : r === 'month' ? 'This Month' : 'This Year'}
-              </button>
-            ))}
-          </div>
-
-          {/* Filtered stats */}
-          {(() => {
-            const rangeRuns = getRunsForRange(runs, runRange, today);
-            const rangeKm = +(rangeRuns.reduce((s, r) => s + r.distanceKm, 0)).toFixed(1);
-            const rangeDays = new Set(rangeRuns.map(r => r.date)).size;
-            return (
-              <>
-                <div className="grid grid-cols-3 gap-3">
-                  <StatCard label="km" value={`${rangeKm}`} />
-                  <StatCard label="Runs" value={rangeRuns.length} />
-                  <StatCard label="Avg / run" value={rangeRuns.length > 0 ? `${(rangeKm / rangeRuns.length).toFixed(1)} km` : '—'} />
-                </div>
-                {rangeRuns.length > 0 ? (
-                  <div className="card overflow-hidden">
-                    <div className="px-4 pt-3 pb-2 border-b border-slate-100 dark:border-line">
-                      <span className="eyebrow">Runs — {rangeRuns.length} logged, {rangeDays} days</span>
-                    </div>
-                    {[...rangeRuns].sort((a, b) => b.date.localeCompare(a.date)).map(r => (
-                      <div key={r.id} className="flex items-center px-4 py-3 border-b border-slate-100 dark:border-line last:border-0">
-                        <span className="text-slate-500 dark:text-slate-400 text-sm flex-1">{formatDate(r.date)}</span>
-                        <span className="text-fire-500 font-bold text-sm mr-3">{r.distanceKm} km</span>
-                        <button onClick={() => navigate(`/?date=${r.date}`)} className="text-slate-300 dark:text-slate-700 hover:text-cobalt-500 transition-colors" title="Edit this day">
-                          <Pencil size={12} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                ) : <EmptyState text="No runs in this period." />}
-              </>
-            );
-          })()}
         </>
       )}
 
@@ -928,7 +782,6 @@ export default function ProgressScreen() {
           date={selectedDate}
           progressTab={progressTab}
           workoutMap={workoutMap}
-          runs={runs}
           habitEntriesMap={habitEntriesMap}
           selectedHabit={selectedHabit}
           gratitudeMap={gratitudeMap}
@@ -1535,12 +1388,11 @@ function WeightGoalForm({
 // ─── Day Sheet ─────────────────────────────────────────────────────────────────
 
 function DaySheet({
-  date, progressTab, workoutMap, runs, habitEntriesMap, selectedHabit, gratitudeMap, effectiveTarget, onClose,
+  date, progressTab, workoutMap, habitEntriesMap, selectedHabit, gratitudeMap, effectiveTarget, onClose,
 }: {
   date: string;
   progressTab: ProgressTab;
   workoutMap: Record<string, DayWorkout>;
-  runs: RunEntry[];
   habitEntriesMap: Record<string, HabitEntry>;
   selectedHabit: Habit;
   gratitudeMap: Record<string, GratitudeEntry[]>;
@@ -1548,7 +1400,6 @@ function DaySheet({
   onClose: () => void;
 }) {
   const workout = workoutMap[date] ?? null;
-  const dayRuns = runs.filter(r => r.date === date);
   const habitEntry = habitEntriesMap[date] ?? null;
   const gratitudeEntries = (gratitudeMap[date] ?? []).sort((a, b) => a.createdAt - b.createdAt);
 
@@ -1578,22 +1429,6 @@ function DaySheet({
               </div>
             </>
           ) : <p className="text-slate-400 text-sm">No lifting on this day.</p>)}
-
-          {progressTab === 'running' && (dayRuns.length > 0 ? (
-            <>
-              {dayRuns.map(r => (
-                <div key={r.id} className="flex items-center bg-white dark:bg-ink-elevated rounded-xl px-4 py-2.5 border border-slate-200 dark:border-transparent">
-                  <span className="text-fire-500 font-bold flex-1">{r.distanceKm} km</span>
-                </div>
-              ))}
-              {dayRuns.length > 1 && (
-                <div className="flex justify-between text-sm px-1 pt-1">
-                  <span className="text-slate-400">Total</span>
-                  <span className="text-slate-900 dark:text-white font-bold">{dayRuns.reduce((s, r) => +(s + r.distanceKm).toFixed(1), 0)} km</span>
-                </div>
-              )}
-            </>
-          ) : <p className="text-slate-400 text-sm">No run on this day.</p>)}
 
           {progressTab === 'habits' && <HabitEntryDisplay habit={selectedHabit} entry={habitEntry} />}
 

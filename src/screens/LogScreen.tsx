@@ -1,10 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import {
-  fetchStravaActivities, importStravaActivity, getStravaStatus,
-  StravaActivity, StravaStatus,
-} from '../utils/strava';
-import { Flame, Trophy, Trash2, SlidersHorizontal, Plus, ChevronDown, X, Pencil, Calendar, ImagePlus, Link2, ChevronRight, GripVertical, Check, MapPin, Gift, UserRound, CalendarDays, Zap, Wind } from 'lucide-react';
+import { Flame, Trophy, Trash2, SlidersHorizontal, Plus, ChevronDown, X, Pencil, Calendar, ImagePlus, Link2, GripVertical, Check, MapPin, Gift, UserRound, CalendarDays, Zap, Wind } from 'lucide-react';
 import { SortableTabBar, TabDef } from '../components/SortableTabBar';
 import FutureMeSection from '../components/FutureMeSection';
 import PlannerTab from '../components/PlannerTab';
@@ -18,9 +14,6 @@ import {
   deleteSetForExercise,
   getDailyTarget,
   saveDailyTarget,
-  getAllRuns,
-  saveRun,
-  deleteRun as persistDeleteRun,
   getGratitudeEntriesForDate,
   saveGratitudeEntry,
   deleteGratitudeEntry,
@@ -51,7 +44,7 @@ import {
   unitToKg,
 } from '../utils/storage';
 import {
-  DayWorkout, WorkoutSet, RunEntry, Exercise, GratitudeEntry,
+  DayWorkout, WorkoutSet, Exercise, GratitudeEntry,
   Habit, HabitEntry, HabitRewardGoal, HabitType, HabitCheckpoint, HabitCompletion, HabitFrequency, WeightUnit, WeightEntry, Todo, RecurrenceRule,
 } from '../types';
 import { deriveStreakState, streakStateNeedsWrite } from '../utils/habitStreak';
@@ -61,13 +54,12 @@ import { ScreenLoader, ProgressRing } from '../components/ui';
 
 const today = getTodayString();
 
-type LogTab = 'lifting' | 'habits' | 'running' | 'gratitude' | 'weight' | 'planner';
+type LogTab = 'lifting' | 'habits' | 'gratitude' | 'weight' | 'planner';
 
-const LOG_TAB_IDS: LogTab[] = ['lifting', 'habits', 'running', 'gratitude', 'weight', 'planner'];
+const LOG_TAB_IDS: LogTab[] = ['lifting', 'habits', 'gratitude', 'weight', 'planner'];
 const LOG_TABS_BASE: TabDef[] = [
   { id: 'lifting', label: 'Lifting' },
   { id: 'habits', label: 'Habits' },
-  { id: 'running', label: 'Running' },
   { id: 'gratitude', label: 'Gratitude' },
   { id: 'weight', label: 'Weight' },
   { id: 'planner', label: 'Planner' },
@@ -77,21 +69,13 @@ function loadLogTabOrder(): TabDef[] {
   try {
     const stored = localStorage.getItem('logTabOrder');
     if (stored) {
-      const ids: string[] = JSON.parse(stored);
-      if (ids.length === LOG_TAB_IDS.length && LOG_TAB_IDS.every(id => ids.includes(id))) {
-        return ids.map(id => LOG_TABS_BASE.find(t => t.id === id)!);
-      }
+      // Keep the saved order for tabs that still exist; append any new ones.
+      const ids = (JSON.parse(stored) as string[]).filter(id => (LOG_TAB_IDS as string[]).includes(id));
+      const missing = LOG_TAB_IDS.filter(id => !ids.includes(id));
+      return [...ids, ...missing].map(id => LOG_TABS_BASE.find(t => t.id === id)!);
     }
   } catch { /* ignore */ }
   return LOG_TABS_BASE;
-}
-
-function getWeekStart(): string {
-  const d = new Date();
-  const day = d.getDay(); // 0=Sun
-  const diff = day === 0 ? 6 : day - 1; // days since Monday
-  d.setDate(d.getDate() - diff);
-  return d.toISOString().split('T')[0];
 }
 
 const DEFAULT_EXERCISE: Exercise = {
@@ -150,8 +134,6 @@ export default function LogScreen() {
   const [weight, setWeight] = useState(20);
   const [reps, setReps] = useState(10);
   const [dailyTarget, setDailyTarget] = useState(40);
-  const [todayRuns, setTodayRuns] = useState<RunEntry[]>([]);
-  const [runDist, setRunDist] = useState(5.0);
   const [showTargetEdit, setShowTargetEdit] = useState(false);
   const [supersetGroupId, setSupersetGroupId] = useState<string | null>(null);
   const [gratitudeEntries, setGratitudeEntries] = useState<GratitudeEntry[]>([]);
@@ -170,7 +152,6 @@ export default function LogScreen() {
   });
   const [logTabOrder, setLogTabOrder] = useState<TabDef[]>(loadLogTabOrder);
   const [showSets, setShowSets] = useState(false);
-  const [allRuns, setAllRuns] = useState<RunEntry[]>([]);
 
   // Exercises
   const [exercises, setExercises] = useState<Exercise[]>([DEFAULT_EXERCISE]);
@@ -223,29 +204,17 @@ export default function LogScreen() {
     setTimeout(() => setBumpedHabitId(b => b === id ? null : b), 400);
   }
 
-  // Strava import
-  const [stravaStatus, setStravaStatus] = useState<StravaStatus | null>(null);
-  const [showStravaPanel, setShowStravaPanel] = useState(false);
-  const [stravaActivities, setStravaActivities] = useState<StravaActivity[]>([]);
-  const [stravaLoading, setStravaLoading] = useState(false);
-  const [stravaError, setStravaError] = useState<string | null>(null);
-  const [importingId, setImportingId] = useState<number | null>(null);
-  const [importedIds, setImportedIds] = useState<Set<number>>(new Set());
-
   useEffect(() => {
     Promise.all([
       getDailyTarget(),
-      getAllRuns(),
       getGratitudeEntriesForDate(logDate),
       getAllExercises(),
       getWorkoutByDateForExercise(DEFAULT_EXERCISE_ID, logDate),
       getAllHabits(),
       getWeightUnit(),
       getAllWeightEntries(),
-    ]).then(async ([target, allRuns, gratitude, customExercises, workout, customHabits, unit, wEntries]) => {
+    ]).then(async ([target, gratitude, customExercises, workout, customHabits, unit, wEntries]) => {
       setDailyTarget(target);
-      setAllRuns(allRuns);
-      setTodayRuns(allRuns.filter(r => r.date === logDate));
       setGratitudeEntries(gratitude);
 
       const exList = [DEFAULT_EXERCISE, ...customExercises.sort((a, b) => a.createdAt - b.createdAt)];
@@ -286,7 +255,6 @@ export default function LogScreen() {
 
       setLoading(false);
     });
-    getStravaStatus().then(setStravaStatus).catch(() => setStravaStatus({ connected: false }));
     getHabitRewardGoal().then(g => setHabitReward(g)).catch(() => {});
   }, []);
 
@@ -295,7 +263,6 @@ export default function LogScreen() {
   useEffect(() => {
     if (!logDateInitialized.current) { logDateInitialized.current = true; return; }
     if (loading) return;
-    setTodayRuns(allRuns.filter(r => r.date === logDate));
     setTodayWeightEntry(allWeightEntries.find(e => e.date === logDate) ?? null);
     Promise.all([
       getWorkoutByDateForExercise(selectedExerciseId, logDate),
@@ -365,11 +332,6 @@ export default function LogScreen() {
     : selectedExercise.target;
   const tracksTarget = (selectedExercise.id === DEFAULT_EXERCISE_ID || !!selectedExercise.trackTarget)
     && effectiveTarget !== undefined;
-
-  const weekStart = getWeekStart();
-  const weeklyKm = allRuns
-    .filter(r => r.date >= weekStart && r.date <= today)
-    .reduce((sum, r) => +(sum + r.distanceKm).toFixed(1), 0);
 
   const sets = todayWorkout?.sets ?? [];
   const totalReps = sets.reduce((sum, s) => sum + s.reps, 0);
@@ -626,57 +588,6 @@ export default function LogScreen() {
     Promise.all(withOrder.map(h => saveHabit(h))).catch(() => {});
   }
 
-  // ── Run handlers ────────────────────────────────────────────────────────────
-
-  async function handleLogRun() {
-    const run: RunEntry = { id: Date.now().toString(), date: logDate, distanceKm: runDist };
-    setTodayRuns(prev => [...prev, run]);
-    setAllRuns(prev => [...prev, run]);
-    markNew(run.id);
-    flashBtn('logRun');
-    await saveRun(run);
-  }
-
-  async function handleDeleteRun(id: string) {
-    setTodayRuns(prev => prev.filter(r => r.id !== id));
-    setAllRuns(prev => prev.filter(r => r.id !== id));
-    await persistDeleteRun(id);
-  }
-
-  // ── Strava import handlers ──────────────────────────────────────────────────
-
-  async function handleOpenStravaPanel() {
-    setShowStravaPanel(true);
-    setStravaError(null);
-    setStravaLoading(true);
-    try {
-      const acts = await fetchStravaActivities();
-      setStravaActivities(acts);
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'server_error';
-      setStravaError(msg);
-    } finally {
-      setStravaLoading(false);
-    }
-  }
-
-  async function handleImportActivity(act: StravaActivity) {
-    if (importingId !== null) return;
-    setImportingId(act.strava_id);
-    try {
-      const run = await importStravaActivity(act.strava_id);
-      setAllRuns(prev => [...prev, run]);
-      if (run.date === logDate) setTodayRuns(prev => [...prev, run]);
-      setImportedIds(prev => new Set(prev).add(act.strava_id));
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'server_error';
-      if (msg !== 'already_imported') setStravaError(msg);
-      else setImportedIds(prev => new Set(prev).add(act.strava_id));
-    } finally {
-      setImportingId(null);
-    }
-  }
-
   // ── Gratitude handlers ──────────────────────────────────────────────────────
 
   function handlePhotoSelect(file: File) {
@@ -756,7 +667,6 @@ export default function LogScreen() {
   const tabHasData: Record<LogTab, boolean> = {
     lifting: sets.length > 0,
     habits: Object.values(todayHabitEntries).some(e => e.completion !== 'none' || e.done || (e.value ?? 0) > 0),
-    running: todayRuns.length > 0,
     gratitude: gratitudeEntries.length > 0,
     weight: todayWeightEntry !== null,
     planner: false,
@@ -1153,108 +1063,6 @@ export default function LogScreen() {
           {/* Future Me section */}
           <FutureMeSection />
         </div>
-      )}
-
-      {/* ── Running Tab ──────────────────────────────────────────────────────── */}
-      {logTab === 'running' && (
-        <>
-          {/* Weekly Volume */}
-          <div className="card p-4">
-            <div className="flex items-center justify-between">
-              <span className="eyebrow">This Week</span>
-              <span className="text-xs text-slate-400">Mon – today</span>
-            </div>
-            <div className="mt-2 flex items-baseline gap-1">
-              <span className="text-4xl font-extrabold text-slate-900 dark:text-white">{weeklyKm}</span>
-              <span className="text-slate-400 text-lg font-semibold">km</span>
-            </div>
-          </div>
-
-          {/* Log Run */}
-          <div className="card p-4 space-y-3">
-            <span className="eyebrow block">Log Run</span>
-            <div className="flex items-center gap-3">
-              <button className="stepper-btn" onClick={() => setRunDist(d => Math.max(0.5, +(d - 0.5).toFixed(1)))}>−</button>
-              <span className="tabular text-slate-900 dark:text-white font-extrabold text-3xl flex-1 text-center">{runDist} km</span>
-              <button className="stepper-btn" onClick={() => setRunDist(d => +(d + 0.5).toFixed(1))}>+</button>
-            </div>
-            <button onClick={handleLogRun} className={`w-full py-3.5 bg-slate-100 dark:bg-ink-elevated hover:bg-slate-200 dark:hover:bg-ink-elevated active:scale-[0.98] text-slate-900 dark:text-white font-bold rounded-xl transition-all ${btnFlash === 'logRun' ? 'animate-btn-success' : ''}`}>
-              Log Run
-            </button>
-            {todayRuns.length > 0 && (
-              <div className="space-y-2 pt-1">
-                {todayRuns.map(run => (
-                  <div key={run.id} className={`flex items-center bg-slate-100 dark:bg-ink-elevated rounded-xl px-4 py-3 ${newItemId === run.id ? 'animate-pop-in' : ''}`}>
-                    <span className="text-cobalt-500 font-bold flex-1">{run.distanceKm} km</span>
-                    <button onClick={() => handleDeleteRun(run.id)} className="text-slate-400 dark:text-slate-600 hover:text-red-400 transition-colors"><Trash2 size={15} /></button>
-                  </div>
-                ))}
-                <div className="text-slate-400 text-xs text-center">
-                  Total: {todayRuns.reduce((sum, r) => +(sum + r.distanceKm).toFixed(1), 0)} km today
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Import from Strava */}
-          {stravaStatus?.connected && (
-            <div className="card overflow-hidden">
-              <button
-                onClick={() => showStravaPanel ? setShowStravaPanel(false) : handleOpenStravaPanel()}
-                className="w-full flex items-center px-4 py-3 hover:bg-slate-50 dark:hover:bg-ink-elevated transition-colors"
-              >
-                <div className="w-6 h-6 rounded-full bg-[#FC4C02]/10 flex items-center justify-center mr-2.5 flex-shrink-0">
-                  <span className="text-[#FC4C02] font-extrabold text-[10px]">S</span>
-                </div>
-                <span className="eyebrow flex-1 text-left">Import from Strava</span>
-                <ChevronRight size={14} className={`text-slate-400 transition-transform duration-200 ${showStravaPanel ? 'rotate-90' : ''}`} />
-              </button>
-
-              {showStravaPanel && (
-                <div className="border-t border-slate-100 dark:border-line">
-                  {stravaLoading && (
-                    <p className="text-slate-400 text-sm text-center py-6">Loading activities…</p>
-                  )}
-                  {stravaError && (
-                    <div className="px-4 py-4 text-center">
-                      <p className="text-red-400 text-sm">
-                        {stravaError === 'rate_limit' && 'Strava rate limit hit — try again in a few minutes.'}
-                        {stravaError === 'not_connected' && 'Strava disconnected. Reconnect in the Progress tab.'}
-                        {stravaError !== 'rate_limit' && stravaError !== 'not_connected' && 'Could not load activities. Try again.'}
-                      </p>
-                    </div>
-                  )}
-                  {!stravaLoading && !stravaError && stravaActivities.length === 0 && (
-                    <p className="text-slate-400 text-sm text-center py-6">No recent Strava activities found.</p>
-                  )}
-                  {!stravaLoading && stravaActivities.map(act => {
-                    const alreadyDone = importedIds.has(act.strava_id);
-                    const isImporting = importingId === act.strava_id;
-                    return (
-                      <div key={act.strava_id} className="flex items-center px-4 py-3 border-b border-slate-100 dark:border-line last:border-0">
-                        <div className="flex-1 min-w-0">
-                          <p className="text-slate-900 dark:text-white text-sm font-semibold truncate">{act.name}</p>
-                          <p className="text-slate-400 text-xs">{act.type} · {act.distance_km} km · {new Date(act.start_date).toLocaleDateString()}</p>
-                        </div>
-                        {alreadyDone ? (
-                          <span className="text-success-500 text-xs font-semibold ml-3 flex-shrink-0">Logged</span>
-                        ) : (
-                          <button
-                            onClick={() => handleImportActivity(act)}
-                            disabled={isImporting}
-                            className="ml-3 px-3 py-1.5 bg-[#FC4C02] hover:bg-[#e34300] disabled:opacity-50 text-white text-xs font-semibold rounded-xl transition-colors flex-shrink-0"
-                          >
-                            {isImporting ? '…' : 'Import'}
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-        </>
       )}
 
       {/* ── Gratitude Tab ────────────────────────────────────────────────────── */}
