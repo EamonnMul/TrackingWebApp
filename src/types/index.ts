@@ -202,6 +202,12 @@ export interface WorkoutTemplate {
   exercises: PlannedExercise[];
 }
 
+/** A day deliberately planned as rest — keeps the streak alive. Doc id = date. */
+export interface RestDay {
+  date: string;   // 'YYYY-MM-DD'
+  createdAt: number;
+}
+
 /** How a planned run is meant to feel — drives colour and sort emphasis. */
 export type RunType = 'easy' | 'long' | 'tempo' | 'intervals' | 'recovery';
 

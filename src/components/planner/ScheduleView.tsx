@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import {
-  ChevronLeft, ChevronRight, Plus, Dumbbell, Footprints, Check, Play,
+  ChevronLeft, ChevronRight, Plus, Dumbbell, Footprints, Check, Play, Moon,
 } from 'lucide-react';
 import { WorkoutPlan, PlannedRun } from '../../types';
 import { addDaysLocal } from '../../utils/habitStreak';
@@ -30,7 +30,7 @@ function dayNum(dateStr: string): string {
  * ahead rather than deciding session by session.
  */
 export default function ScheduleView({
-  anchorDate, today, plans, runs,
+  anchorDate, today, plans, runs, restDates, onToggleRest,
   onPrevWeek, onNextWeek, onThisWeek,
   onAddWorkout, onAddRun, onStartWorkout, onEditRun, onCompleteRun,
 }: {
@@ -38,6 +38,8 @@ export default function ScheduleView({
   today: string;
   plans: WorkoutPlan[];
   runs: PlannedRun[];
+  restDates: ReadonlySet<string>;
+  onToggleRest: (date: string) => void;
   onPrevWeek: () => void;
   onNextWeek: () => void;
   onThisWeek: () => void;
@@ -120,11 +122,12 @@ export default function ScheduleView({
           const isToday = d === today;
           const isPast = d < today;
           const empty = cell.plans.length === 0 && cell.runs.length === 0;
+          const rest = restDates.has(d);
           return (
             <div
               key={d}
               className={`card overflow-hidden ${isToday ? 'border-cobalt-500/40' : ''} ${
-                isPast && empty ? 'opacity-50' : ''
+                isPast && empty && !rest ? 'bg-slate-50 dark:bg-ink-muted' : ''
               }`}
             >
               <div className="flex items-center gap-3 px-3.5 py-2 border-b border-slate-100 dark:border-line">
@@ -133,9 +136,19 @@ export default function ScheduleView({
                   <span className="text-[10px] font-bold uppercase tracking-wider">{dayLabel(d)}</span>
                   <span className="tabular text-sm font-extrabold">{dayNum(d)}</span>
                 </div>
-                <span className="flex-1 text-[11px] text-slate-400 dark:text-slate-500">
-                  {empty ? (isPast ? 'Nothing logged' : 'Tap + to plan') : ''}
+                <span className="flex-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  {rest
+                    ? <span className="chip-muted"><Moon size={10} /> Rest day</span>
+                    : empty ? (isPast ? 'Nothing logged' : 'Tap + to plan') : ''}
                 </span>
+                <button
+                  onClick={() => onToggleRest(d)}
+                  aria-pressed={rest}
+                  className={`btn-icon relative before:absolute before:-inset-1.5 ${rest ? 'text-cobalt-500 border-cobalt-500/40' : ''}`}
+                  aria-label={`${rest ? 'Unmark' : 'Mark'} rest day ${dayLabel(d)} ${dayNum(d)}`}
+                >
+                  <Moon size={15} />
+                </button>
                 <button
                   onClick={() => onAddWorkout(d)}
                   className="btn-icon relative before:absolute before:-inset-1.5"

@@ -3,16 +3,23 @@ import { useNavigate } from 'react-router-dom';
 import {
   Plus, Check, Zap, Trash2, ChevronDown, Sun, Repeat2, Lightbulb,
   Flame, Footprints, Scale, Dumbbell, Beef, ChevronRight, CalendarCheck,
+  Snowflake, Trophy, CalendarDays, BarChart3, Heart, Play, Target,
 } from 'lucide-react';
 import {
   getAllTodos, saveTodo, deleteTodo, getTodayString, formatDate,
   getAllHabits, saveHabit, saveHabitEntry,
   getAllHabitEntriesForHabit,
-  getAllRuns, getAllWeightEntries, getWeightGoal, getWeightUnit, kgToUnit,
-  getAllExercises, getAllWorkoutsForExercise, DEFAULT_EXERCISE_ID,
-  getAllWorkoutPlans, getAllPlannedRuns,
+  getWeightGoal, getWeightUnit, kgToUnit, unitToKg,
+  logWeightEntry, saveGratitudeEntry,
 } from '../utils/storage';
-import { getNutritionEntry, getNutritionTarget } from '../utils/nutrition';
+import { getNutritionTarget } from '../utils/nutrition';
+import {
+  loadRecentActivity, activeDates, getLifetimeStats, getSeenMilestones, saveSeenMilestones,
+  RecentActivity, LifetimeStats,
+} from '../utils/activity';
+import {
+  dailyItems, computeStreak, milestonesReached, newMilestones, nextMilestones, StreakState,
+} from '../utils/engagement';
 import { sumFoodLogs, pctOfTarget, remaining } from '../utils/nutritionCalc';
 import {
   Todo, Habit, HabitEntry, HabitCompletion, RecurrenceRule,
@@ -91,8 +98,13 @@ interface Snapshot {
   setsWeek: number;
   nutritionEntry: NutritionEntry | null;
   nutritionTarget: NutritionTarget | null;
+  /** all of today's planned sessions, done or not */
   todayPlans: WorkoutPlan[];
   todayRuns: PlannedRun[];
+  /** last ~120 days, for the streak */
+  activity: RecentActivity | null;
+  /** true once weight tracking is in use, so a missing weigh-in is worth a nudge */
+  tracksWeight: boolean;
 }
 
 const PRIORITY_COLORS: Record<string, string> = {
@@ -147,6 +159,66 @@ export default function TodayScreen() {
   const entryHistoryRef = useRef<Record<string, HabitEntry[]>>({});
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [bumpedHabit, setBumpedHabit] = useState<string | null>(null);
+  const [lifetime, setLifetime] = useState<LifetimeStats | null>(null);
+  const [toast, setToast] = useState<{ text: string; kind: 'milestone' | 'info' } | null>(null);
+  const [weighInput, setWeighInput] = useState('');
+  const [gratitudeText, setGratitudeText] = useState('');
+  const [gratitudeSaved, setGratitudeSaved] = useState(0);
+
+  function showToast(text: string, kind: 'milestone' | 'info' = 'info') {
+    setToast({ text, kind });
+    setTimeout(() => setToast(t => (t?.text === text ? null : t)), 3500);
+  }
+
+  // All-time numbers (cached daily) power PBs and milestones. Loaded after the
+  // snapshot so they never hold up first paint.
+  useEffect(() => {
+    if (!snapshot?.activity) return;
+    let cancelled = false;
+    getLifetimeStats(today).then(async lt => {
+      if (cancelled) return;
+      setLifetime(lt);
+      const st = computeStreak(activeDates(snapshot.activity!), new Set(snapshot.activity!.restDates), today);
+      const reached = milestonesReached({
+        totalSets: lt.totalSets, heaviestKg: lt.heaviestKg, bestMonthKm: lt.bestMonthKm,
+        daysLogged: lt.daysLogged, streak: st.streak,
+      });
+      const seen = await getSeenMilestones();
+      // First run: everything already achieved is history, not news.
+      if (seen === null) { saveSeenMilestones(new Set(reached.map(m => m.id))).catch(() => {}); return; }
+      const fresh = newMilestones(reached, seen);
+      if (fresh.length && !cancelled) {
+        showToast(fresh[fresh.length - 1].label, 'milestone');
+        fresh.forEach(m => seen.add(m.id));
+        saveSeenMilestones(seen).catch(() => {});
+      }
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [snapshot?.activity]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function handleWeighIn() {
+    if (!snapshot) return;
+    const v = parseFloat(weighInput.replace(',', '.'));
+    if (!isFinite(v) || v <= 0) return;
+    const entry: WeightEntry = { date: today, kg: unitToKg(v, snapshot.weightUnit), createdAt: Date.now() };
+    await logWeightEntry(entry);
+    setWeighInput('');
+    setSnapshot(prev => prev && ({
+      ...prev,
+      weights: [...prev.weights.filter(w => w.date !== today), entry],
+      activity: prev.activity && { ...prev.activity, weights: [...prev.activity.weights.filter(w => w.date !== today), entry] },
+    }));
+    showToast('Weigh-in saved.');
+  }
+
+  async function handleGratitude() {
+    const text = gratitudeText.trim();
+    if (!text) return;
+    await saveGratitudeEntry({ id: crypto.randomUUID(), date: today, text, createdAt: Date.now() });
+    setGratitudeText('');
+    setGratitudeSaved(n => n + 1);
+    showToast('Saved.');
+  }
 
   useEffect(() => { load(); }, []);
 
@@ -157,40 +229,30 @@ export default function TodayScreen() {
     (async () => {
       try {
         const weekStart = getWeekStartLocal(today);
-        const [weights, weightGoal, weightUnit, runs, exercises, nutritionEntry, nutritionTarget] = await Promise.all([
-          getAllWeightEntries(),
-          getWeightGoal(),
-          getWeightUnit(),
-          getAllRuns(),
-          getAllExercises(),
-          getNutritionEntry(today),
-          getNutritionTarget(),
+        // Bounded: only recent history, not every workout ever logged.
+        const [activity, weightGoal, weightUnit, nutritionTarget] = await Promise.all([
+          loadRecentActivity(today),
+          getWeightGoal().catch(() => null),
+          getWeightUnit().catch(() => 'kg' as WeightUnit),
+          getNutritionTarget().catch(() => null),
         ]);
-        // Own failure domain: a planner read failing must not blank the
-        // weight / running / lifting / nutrition snapshot.
-        const [allPlans, allPlannedRuns] = await Promise.all([
-          getAllWorkoutPlans().catch(() => [] as WorkoutPlan[]),
-          getAllPlannedRuns().catch(() => [] as PlannedRun[]),
-        ]);
-        const todayPlans = allPlans.filter(p => p.date === today && p.status === 'planned');
-        const todayRuns = allPlannedRuns.filter(r => r.date === today && r.status === 'planned');
-        const exerciseIds = [DEFAULT_EXERCISE_ID, ...exercises.map(e => e.id).filter(id => id !== DEFAULT_EXERCISE_ID)];
-        const workoutLists = await Promise.all(exerciseIds.map(id => getAllWorkoutsForExercise(id)));
-        const setsWeek = workoutLists.flat()
-          .filter(w => w.date >= weekStart && w.date <= today)
-          .reduce((sum, w) => sum + w.sets.length, 0);
-        const runKmWeek = runs
-          .filter(r => r.date >= weekStart && r.date <= today)
-          .reduce((sum, r) => sum + r.distanceKm, 0);
+        const thisWeek = (d: string) => d >= weekStart && d <= today;
+        const weights = [...activity.weights].sort((a, b) => a.date.localeCompare(b.date));
         if (!cancelled) {
           setSnapshot({
-            weights: [...weights].sort((a, b) => a.date.localeCompare(b.date)),
-            weightGoal, weightUnit, runKmWeek, setsWeek,
-            nutritionEntry, nutritionTarget, todayPlans, todayRuns,
+            weights, weightGoal, weightUnit,
+            runKmWeek: activity.runs.filter(r => thisWeek(r.date)).reduce((a, r) => a + r.distanceKm, 0),
+            setsWeek: activity.sets.filter(x => thisWeek(x.date)).length,
+            nutritionEntry: activity.nutrition.find(n => n.date === today) ?? null,
+            nutritionTarget,
+            todayPlans: activity.plans.filter(p => p.date === today),
+            todayRuns: activity.plannedRuns.filter(r => r.date === today),
+            activity,
+            tracksWeight: weights.length > 0 || !!weightGoal,
           });
         }
       } catch {
-        if (!cancelled) setSnapshot({ weights: [], weightGoal: null, weightUnit: 'kg', runKmWeek: 0, setsWeek: 0, nutritionEntry: null, nutritionTarget: null, todayPlans: [], todayRuns: [] });
+        if (!cancelled) setSnapshot({ weights: [], weightGoal: null, weightUnit: 'kg', runKmWeek: 0, setsWeek: 0, nutritionEntry: null, nutritionTarget: null, todayPlans: [], todayRuns: [], activity: null, tracksWeight: false });
       }
     })();
     return () => { cancelled = true; };
@@ -482,9 +544,38 @@ export default function TodayScreen() {
   const ringTotal = habits.length > 0 ? habits.length : todayTodos.length;
   const progressPct = ringTotal > 0 ? (ringDone / ringTotal) * 100 : 0;
 
-  // One clear next action: first unfinished habit, else first pending task.
-  const nextHabit = habits.find(h => !isHabitDone(h, habitEntries[h.id]));
-  const nextTask = !nextHabit ? todayTodos.find(t => !t.done) : undefined;
+  // One clear next action: today's planned session first, then a habit, then a task.
+  const nextPlan = snapshot?.todayPlans.find(p => p.status === 'planned');
+  const nextRun = !nextPlan ? snapshot?.todayRuns.find(r => r.status === 'planned') : undefined;
+  const nextHabit = !nextPlan && !nextRun ? habits.find(h => !isHabitDone(h, habitEntries[h.id])) : undefined;
+  const nextTask = !nextPlan && !nextRun && !nextHabit ? todayTodos.find(t => !t.done) : undefined;
+
+  // The one ring for the whole day.
+  const weighedToday = !!snapshot?.weights.some(w => w.date === today);
+  const proteinToday = snapshot?.nutritionEntry ? sumFoodLogs(snapshot.nutritionEntry.items).protein : 0;
+  const planned = [...(snapshot?.todayPlans ?? []), ...(snapshot?.todayRuns ?? [])];
+  const items = dailyItems({
+    habitsDone, habitsTotal: habits.length,
+    protein: snapshot?.nutritionTarget ? { eaten: proteinToday, target: snapshot.nutritionTarget.protein } : null,
+    plannedTotal: planned.length,
+    plannedDone: planned.filter(p => p.status === 'done').length,
+    weighedIn: snapshot?.tracksWeight ? weighedToday : null,
+  });
+  const itemsDone = items.filter(i => i.done).length;
+  const dayClosed = items.length > 0 && itemsDone === items.length;
+
+  // Streak: anything done today counts straight away.
+  let streak: StreakState = { streak: 0, freezes: 0, frozenDates: [] };
+  if (snapshot?.activity) {
+    const act = activeDates(snapshot.activity);
+    if (habitsDone > 0 || weighedToday || (snapshot.nutritionEntry?.items.length ?? 0) > 0) act.add(today);
+    streak = computeStreak(act, new Set(snapshot.activity.restDates), today);
+  }
+  const weekPRs = lifetime?.recentPRs.filter(p => p.date >= getWeekStartLocal(today)) ?? [];
+  const nextUp = lifetime ? nextMilestones({
+    totalSets: lifetime.totalSets, heaviestKg: lifetime.heaviestKg, bestMonthKm: lifetime.bestMonthKm,
+    daysLogged: lifetime.daysLogged, streak: streak.streak,
+  }).slice(0, 2) : [];
 
   // Weight snapshot derivations
   const latestWeight = snapshot && snapshot.weights.length > 0
@@ -496,60 +587,140 @@ export default function TodayScreen() {
     <div className="space-y-5">
 
       {/* Header */}
-      <div>
-        <p className="screen-eyebrow text-cobalt-500">{greeting()}</p>
-        <h1 className="screen-title">
-          {fmtDateLong(today)}
-        </h1>
+      <div className="flex items-start justify-between gap-3 pr-11">
+        <div className="min-w-0">
+          <p className="screen-eyebrow text-cobalt-500">{greeting()}</p>
+          <h1 className="screen-title">{fmtDateLong(today)}</h1>
+          {streak.streak > 0 && (
+            <div className="flex items-center gap-1.5 mt-2">
+              <span className="chip-fire">
+                <Flame size={10} strokeWidth={2.5} /> <span className="tabular">{streak.streak}-day streak</span>
+              </span>
+              {streak.freezes > 0 && (
+                <span className="chip-muted" title="A freeze covers a missed day without breaking the streak">
+                  <Snowflake size={10} /> <span className="tabular">{streak.freezes}</span>
+                </span>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* ── Hero: today's loop ─────────────────────────────────────────────── */}
-      {(habits.length > 0 || todayPendingCount > 0) && (
-        <div className={`card-elevated p-4 flex items-center gap-4 ${allHabitsDone ? 'border-success-500/40' : ''}`}>
-          <ProgressRing pct={progressPct} size={64} stroke={5}>
-            <span className="tabular text-sm font-extrabold text-slate-900 dark:text-white">
-              {ringDone}/{ringTotal}
-            </span>
-          </ProgressRing>
-          <div className="flex-1 min-w-0">
-            <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-0.5">
-              {allHabitsDone ? 'All habits done' : 'Up next'}
-            </p>
-            {nextHabit ? (
-              <>
-                <p className="text-[15px] font-bold text-slate-900 dark:text-white truncate">
-                  {nextHabit.name ?? nextHabit.action ?? 'Habit'}
-                </p>
-                {(nextHabit.microHabit || nextHabit.nextAction) && (
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate flex items-center gap-1">
-                    <Zap size={10} className="text-fire-500 shrink-0" />
-                    {nextHabit.microHabit ?? nextHabit.nextAction}
+      {/* Quick links: plan the week, see the week */}
+      <div className="grid grid-cols-2 gap-2">
+        <button onClick={() => navigate('/plan')} className="btn-secondary justify-start gap-2 min-h-[44px]">
+          <CalendarDays size={15} className="text-cobalt-500" /> Plan week
+        </button>
+        <button onClick={() => navigate('/recap')} className="btn-secondary justify-start gap-2 min-h-[44px]">
+          <BarChart3 size={15} className="text-cobalt-500" /> Weekly recap
+        </button>
+      </div>
+
+      {/* ── Hero: the whole day in one ring ───────────────────────────────── */}
+      {(items.length > 0 || todayPendingCount > 0) && (
+        <div className={`card-elevated p-4 space-y-3 ${dayClosed ? 'border-success-500/40' : ''}`}>
+          <div className="flex items-center gap-4">
+            <ProgressRing pct={items.length ? (itemsDone / items.length) * 100 : 0} size={64} stroke={5}>
+              {dayClosed
+                ? <Check size={22} strokeWidth={3} className="text-success-500" />
+                : <span className="tabular text-sm font-extrabold text-slate-900 dark:text-white">{itemsDone}/{items.length}</span>}
+            </ProgressRing>
+            <div className="flex-1 min-w-0">
+              <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-0.5">
+                {dayClosed ? 'Day closed' : 'Up next'}
+              </p>
+              {nextPlan ? (
+                <>
+                  <p className="text-[15px] font-bold text-slate-900 dark:text-white truncate">{nextPlan.name}</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Planned workout · {nextPlan.exercises.length} exercise{nextPlan.exercises.length !== 1 ? 's' : ''}
                   </p>
-                )}
-              </>
-            ) : nextTask ? (
-              <>
-                <p className="text-[15px] font-bold text-slate-900 dark:text-white truncate">{nextTask.title}</p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  {todayPendingCount} task{todayPendingCount !== 1 ? 's' : ''} left today
-                </p>
-              </>
-            ) : (
-              <>
-                <p className="text-[15px] font-bold text-success-500">All done.</p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Everything's logged for today.</p>
-              </>
-            )}
+                </>
+              ) : nextRun ? (
+                <>
+                  <p className="text-[15px] font-bold text-slate-900 dark:text-white truncate">
+                    <span className="tabular">{nextRun.distanceKm}</span> km {nextRun.runType} run
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Planned run</p>
+                </>
+              ) : nextHabit ? (
+                <>
+                  <p className="text-[15px] font-bold text-slate-900 dark:text-white truncate">
+                    {nextHabit.name ?? nextHabit.action ?? 'Habit'}
+                  </p>
+                  {(nextHabit.microHabit || nextHabit.nextAction) && (
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate flex items-center gap-1">
+                      <Zap size={10} className="text-fire-500 shrink-0" />
+                      {nextHabit.microHabit ?? nextHabit.nextAction}
+                    </p>
+                  )}
+                </>
+              ) : nextTask ? (
+                <>
+                  <p className="text-[15px] font-bold text-slate-900 dark:text-white truncate">{nextTask.title}</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    {todayPendingCount} task{todayPendingCount !== 1 ? 's' : ''} left today
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="text-[15px] font-bold text-success-500">All done.</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Everything's logged for today.</p>
+                </>
+              )}
+            </div>
+            {(nextPlan || nextRun) ? (
+              <button
+                onClick={() => navigate('/plan')}
+                aria-label="Open today's plan"
+                className="shrink-0 w-11 h-11 rounded-full bg-cobalt-500 hover:bg-cobalt-600 active:scale-90 text-white flex items-center justify-center transition-all shadow-glow-cobalt"
+              >
+                <Play size={17} />
+              </button>
+            ) : nextHabit ? (
+              <button
+                onClick={() => toggleHabit(nextHabit.id)}
+                aria-label={`Complete ${nextHabit.name ?? 'habit'}`}
+                className="shrink-0 w-11 h-11 rounded-full bg-cobalt-500 hover:bg-cobalt-600 active:scale-90 text-white flex items-center justify-center transition-all shadow-glow-cobalt"
+              >
+                <Check size={18} strokeWidth={3} />
+              </button>
+            ) : null}
           </div>
-          {nextHabit && (
-            <button
-              onClick={() => toggleHabit(nextHabit.id)}
-              aria-label={`Complete ${nextHabit.name ?? 'habit'}`}
-              className="shrink-0 w-10 h-10 rounded-full bg-cobalt-500 hover:bg-cobalt-600 active:scale-90 text-white flex items-center justify-center transition-all shadow-glow-cobalt"
-            >
-              <Check size={18} strokeWidth={3} />
-            </button>
+
+          {items.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-1 border-t border-slate-100 dark:border-line">
+              {items.map(i => (
+                <span key={i.key} className={i.done ? 'chip-success' : 'chip-muted'}>
+                  {i.done ? <Check size={10} strokeWidth={3} /> : <Target size={10} />}
+                  {i.label}{i.detail ? <span className="tabular opacity-80">{i.detail}</span> : null}
+                </span>
+              ))}
+            </div>
           )}
+        </div>
+      )}
+
+      {/* ── Quick weigh-in ──────────────────────────────────────────────────── */}
+      {snapshot?.tracksWeight && !weighedToday && (
+        <div className="card p-3 flex items-center gap-2.5">
+          <Scale size={16} className="text-cobalt-500 shrink-0 ml-1" />
+          <span className="text-sm font-semibold text-slate-900 dark:text-white shrink-0">Weigh-in</span>
+          <input
+            inputMode="decimal"
+            value={weighInput}
+            onChange={e => setWeighInput(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') handleWeighIn(); }}
+            placeholder={snapshot.weights.length
+              ? kgToUnit(snapshot.weights[snapshot.weights.length - 1].kg, snapshot.weightUnit).toFixed(1)
+              : '0.0'}
+            aria-label={`Today's weight in ${snapshot.weightUnit}`}
+            className="input flex-1 min-w-0 text-right tabular"
+          />
+          <span className="text-xs font-bold text-slate-500 shrink-0">{snapshot.weightUnit}</span>
+          <button onClick={handleWeighIn} disabled={!weighInput.trim()} className="btn-primary px-3 py-2 shrink-0">
+            Save
+          </button>
         </div>
       )}
 
@@ -597,17 +768,39 @@ export default function TodayScreen() {
         </div>
       )}
 
+      {/* ── Personal bests + next milestones ────────────────────────────────── */}
+      {(weekPRs.length > 0 || nextUp.length > 0) && (
+        <section>
+          <SectionLabel>Records</SectionLabel>
+          <div className="card p-4 space-y-2.5">
+            {weekPRs.slice(0, 3).map(p => (
+              <div key={p.date + p.message} className="flex items-start gap-2.5">
+                <Trophy size={14} className="text-fire-500 shrink-0 mt-0.5" />
+                <span className="text-sm text-slate-900 dark:text-white">{p.message}</span>
+              </div>
+            ))}
+            {weekPRs.length > 0 && nextUp.length > 0 && <div className="border-t border-slate-100 dark:border-line" />}
+            {nextUp.map(m => (
+              <div key={m.id} className="flex items-center gap-2.5">
+                <Target size={14} className="text-cobalt-500 shrink-0" />
+                <span className="text-xs text-slate-600 dark:text-slate-300">Next: {m.label}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* ── Today's training plan → Planner ─────────────────────────────────── */}
-      {snapshot && (snapshot.todayPlans.length > 0 || snapshot.todayRuns.length > 0) && (
+      {snapshot && (snapshot.todayPlans.some(p => p.status === 'planned') || snapshot.todayRuns.some(r => r.status === 'planned')) && (
         <section>
           <SectionLabel right={<ChevronRight size={14} className="text-slate-300 dark:text-slate-600" />}>
             Planned today
           </SectionLabel>
           <button
-            onClick={() => navigate('/?tab=planner')}
+            onClick={() => navigate('/plan')}
             className="card w-full p-4 text-left hover:border-cobalt-500/40 active:scale-[0.995] transition-all space-y-2"
           >
-            {snapshot.todayPlans.map(p => (
+            {snapshot.todayPlans.filter(p => p.status === 'planned').map(p => (
               <div key={p.id} className="flex items-center gap-2.5">
                 <Dumbbell size={13} className="text-cobalt-500 shrink-0" />
                 <span className="flex-1 min-w-0 text-sm font-semibold text-slate-900 dark:text-white truncate">
@@ -618,7 +811,7 @@ export default function TodayScreen() {
                 </span>
               </div>
             ))}
-            {snapshot.todayRuns.map(r => (
+            {snapshot.todayRuns.filter(r => r.status === 'planned').map(r => (
               <div key={r.id} className="flex items-center gap-2.5">
                 <Footprints size={13} className="text-success-500 shrink-0" />
                 <span className="flex-1 min-w-0 text-sm font-semibold text-slate-900 dark:text-white truncate">
@@ -630,6 +823,22 @@ export default function TodayScreen() {
           </button>
         </section>
       )}
+
+      {/* ── Gratitude, one line ─────────────────────────────────────────────── */}
+      <div className="card p-3 flex items-center gap-2.5">
+        <Heart size={16} className={`shrink-0 ml-1 ${gratitudeSaved ? 'text-success-500' : 'text-cobalt-500'}`} />
+        <input
+          value={gratitudeText}
+          onChange={e => setGratitudeText(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') handleGratitude(); }}
+          placeholder={gratitudeSaved ? 'Another thing you\'re grateful for…' : 'Grateful for…'}
+          aria-label="Something you're grateful for"
+          className="input flex-1 min-w-0"
+        />
+        <button onClick={handleGratitude} disabled={!gratitudeText.trim()} className="btn-primary px-3 py-2 shrink-0">
+          Save
+        </button>
+      </div>
 
       {/* ── Nutrition summary → Fuel ───────────────────────────────────────── */}
       {snapshot?.nutritionTarget && (
@@ -922,6 +1131,18 @@ export default function TodayScreen() {
           title="Your day is clear"
           hint="Add a task above, or set up habits in the Log tab."
         />
+      )}
+
+      {toast && (
+        <div
+          role="status"
+          className={`fixed bottom-24 left-1/2 -translate-x-1/2 z-50 max-w-[90vw] flex items-center gap-2
+                      bg-ink-elevated text-white text-xs font-semibold px-4 py-3 rounded-2xl animate-pop-in border ${
+                        toast.kind === 'milestone' ? 'border-fire-600/40 shadow-glow-fire' : 'border-line shadow-deep'}`}
+        >
+          {toast.kind === 'milestone' && <Trophy size={14} className="text-fire-500 shrink-0" />}
+          <span>{toast.kind === 'milestone' ? `Milestone: ${toast.text}` : toast.text}</span>
+        </div>
       )}
 
       {/* Toast */}

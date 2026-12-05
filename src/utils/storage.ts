@@ -8,7 +8,7 @@ import {
 } from 'firebase/firestore';
 import { ref as storageRef, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import { db, auth, storage } from '../firebase';
-import { DayWorkout, WorkoutSet, FidgetRecord, RunEntry, PlannedRun, GratitudeEntry, Exercise, Habit, HabitEntry, HabitRewardGoal, WeightEntry, WeightGoal, WeightUnit, StravaConnection, Todo, FutureMeMessage, WorkoutPlan, WorkoutTemplate, PlannedExercise, Routine } from '../types';
+import { DayWorkout, WorkoutSet, FidgetRecord, RunEntry, PlannedRun, RestDay, GratitudeEntry, Exercise, Habit, HabitEntry, HabitRewardGoal, WeightEntry, WeightGoal, WeightUnit, StravaConnection, Todo, FutureMeMessage, WorkoutPlan, WorkoutTemplate, PlannedExercise, Routine } from '../types';
 
 export const DEFAULT_EXERCISE_ID = 'default';
 export const DEFAULT_EXERCISE_NAME = 'Incline Dumbbell Press';
@@ -559,6 +559,22 @@ export async function savePlannedRun(run: PlannedRun): Promise<void> {
 
 export async function deletePlannedRun(id: string): Promise<void> {
   await deleteDoc(userDoc('plannedRuns', id));
+}
+
+// ─── Rest days ────────────────────────────────────────────────────────────────
+
+export async function saveRestDay(date: string): Promise<void> {
+  const r: RestDay = { date, createdAt: Date.now() };
+  await setDoc(userDoc('restDays', date), r);
+}
+
+export async function deleteRestDay(date: string): Promise<void> {
+  await deleteDoc(userDoc('restDays', date));
+}
+
+export async function getAllRestDays(): Promise<RestDay[]> {
+  const snap = await getDocs(userCol('restDays'));
+  return snap.docs.map(d => d.data() as RestDay);
 }
 
 // ─── Routines (scaffold) ──────────────────────────────────────────────────────

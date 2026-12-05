@@ -1,14 +1,17 @@
-import { useEffect, useState } from 'react';
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { useEffect, useState, lazy, Suspense } from 'react';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { onAuthStateChanged, signInWithPopup, GoogleAuthProvider, User } from 'firebase/auth';
 import { Sun, Moon } from 'lucide-react';
 import { auth } from './firebase';
 import BottomNav from './components/BottomNav';
-import LogScreen from './screens/LogScreen';
-import ProgressScreen from './screens/ProgressScreen';
-import TodoScreen from './screens/TodoScreen';
 import TodayScreen from './screens/TodayScreen';
-import NutritionScreen from './screens/NutritionScreen';
+import { ScreenLoader } from './components/ui';
+// Each screen downloads when first opened, so Home isn't waiting on all of them.
+const LogScreen = lazy(() => import('./screens/LogScreen'));
+const ProgressScreen = lazy(() => import('./screens/ProgressScreen'));
+const NutritionScreen = lazy(() => import('./screens/NutritionScreen'));
+const PlanScreen = lazy(() => import('./screens/PlanScreen'));
+const RecapScreen = lazy(() => import('./screens/RecapScreen'));
 import DailyCheckIn, { shouldShowCheckIn, markCheckInDone } from './components/DailyCheckIn';
 
 export default function App() {
@@ -70,13 +73,18 @@ export default function App() {
         </button>
 
         <div className="max-w-lg mx-auto px-4 pt-6 pb-28">
-          <Routes>
-            <Route path="/today" element={<TodayScreen />} />
-            <Route path="/" element={<LogScreen />} />
-            <Route path="/fuel" element={<NutritionScreen />} />
-            <Route path="/progress" element={<ProgressScreen />} />
-            <Route path="/tasks" element={<TodoScreen />} />
-          </Routes>
+          <Suspense fallback={<ScreenLoader />}>
+            <Routes>
+              <Route path="/today" element={<TodayScreen />} />
+              <Route path="/" element={<LogScreen />} />
+              <Route path="/fuel" element={<NutritionScreen />} />
+              <Route path="/progress" element={<ProgressScreen />} />
+              <Route path="/plan" element={<PlanScreen />} />
+              <Route path="/recap" element={<RecapScreen />} />
+              {/* Old task screen: tasks now live on Home. */}
+              <Route path="/tasks" element={<Navigate to="/today" replace />} />
+            </Routes>
+          </Suspense>
         </div>
         <BottomNav />
         {showCheckIn && (

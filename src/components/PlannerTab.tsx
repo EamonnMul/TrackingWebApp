@@ -7,9 +7,14 @@ import {
   getTodayString,
   DEFAULT_EXERCISE_ID,
   getAllPlannedRuns, savePlannedRun, saveRun,
+  getAllRestDays, saveRestDay, deleteRestDay,
 } from '../utils/storage';
 import { WorkoutPlan, PlannedExercise, WorkoutSet, Exercise, PlannedRun, RunEntry } from '../types';
 import ScheduleView, { weekStart } from './planner/ScheduleView';
+import { checkPR, prMessage } from '../utils/records';
+import { notePR } from '../utils/activity';
+import { getAllWorkoutsForExercise } from '../utils/storage';
+import { Trophy } from 'lucide-react';
 import RunPlanSheet from './planner/RunPlanSheet';
 import { addDaysLocal } from '../utils/habitStreak';
 
@@ -30,7 +35,7 @@ interface LoggedSet { exerciseIdx: number; setIdx: number; weight: string; reps:
 
 function ActiveWorkout({ plan, onFinish, onCancel }: {
   plan: WorkoutPlan;
-  onFinish: (plan: WorkoutPlan) => void;
+  onFinish: (plan: WorkoutPlan, prs: string[]) => void;
   onCancel: () => void;
 }) {
   const [rows, setRows] = useState<LoggedSet[]>(() =>
@@ -69,6 +74,7 @@ function ActiveWorkout({ plan, onFinish, onCancel }: {
         grouped[ex.name].sets.push(r);
       }
 
+      const prs: string[] = [];
       // Ensure exercises exist in Firestore
       const allEx = await getAllExercises();
       const exByName: Record<string, Exercise> = {};
@@ -81,6 +87,10 @@ function ActiveWorkout({ plan, onFinish, onCancel }: {
           exercise = { id: crypto.randomUUID(), name: exName, createdAt: Date.now() };
           await saveExercise(exercise);
         }
+        // Everything logged for this lift before today, to spot personal bests.
+        const exId = exercise.id === DEFAULT_EXERCISE_ID ? DEFAULT_EXERCISE_ID : exercise.id;
+        const history = (await getAllWorkoutsForExercise(exId).catch(() => [] as { date: string; sets: WorkoutSet[] }[]))
+          .filter(d => d.date !== today).flatMap(d => d.sets);
         for (const r of sets) {
           const w = parseFloat(r.weight) || 0;
           const reps = parseInt(r.reps) || 0;
@@ -92,13 +102,23 @@ function ActiveWorkout({ plan, onFinish, onCancel }: {
             createdAt: Date.now(),
             exerciseName: exName,
           };
-          await saveSetForExercise(exercise.id === DEFAULT_EXERCISE_ID ? DEFAULT_EXERCISE_ID : exercise.id, today, set);
+          await saveSetForExercise(exId, today, set);
+          const pr = checkPR(history, set);
+          if (pr) prs.push(prMessage(set, pr, exName));
+          history.push(set);
         }
       }
 
       const completed: WorkoutPlan = { ...plan, status: 'done', completedAt: Date.now() };
       await saveWorkoutPlan(completed);
-      onFinish(completed);
+      // Only the best PB per lift — five PB messages for one exercise is noise.
+      const perLift = new Map<string, string>();
+      for (const m of prs) perLift.set(m.split(':')[0], m);
+      const top = [...perLift.values()];
+      for (const message of top) {
+        notePR(today, { date: today, exerciseName: message.split(':')[0], message }).catch(() => {});
+      }
+      onFinish(completed, top);
     } finally {
       setSaving(false);
     }
@@ -382,10 +402,13 @@ export default function PlannerTab() {
   // flat backlog of everything ever planned.
   const [view, setView] = useState<View>('schedule');
   const [plannedRuns, setPlannedRuns] = useState<PlannedRun[]>([]);
+  const [restDates, setRestDates] = useState<Set<string>>(new Set());
   const [anchorDate, setAnchorDate] = useState(getTodayString());
   const [runSheetDate, setRunSheetDate] = useState<string | null>(null);
   const [editingRun, setEditingRun] = useState<PlannedRun | null>(null);
   const [loggingRun, setLoggingRun] = useState<PlannedRun | null>(null);
+  // Personal bests from the workout just finished, shown until dismissed.
+  const [finishedPRs, setFinishedPRs] = useState<string[]>([]);
   const [builderDate, setBuilderDate] = useState<string | undefined>(undefined);
   // Where to return after the builder / active workout finishes, so planning
   // mode isn't exited every time you successfully add something.
@@ -405,8 +428,30 @@ export default function PlannerTab() {
       ]);
       setPlans(all.sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '') || b.createdAt - a.createdAt));
       setPlannedRuns(runs);
+      const rest = await getAllRestDays().catch(() => []);
+      setRestDates(new Set(rest.map(r => r.date)));
     } catch (e) {
       console.error('planner load failed', e);
+    }
+  }
+
+  /** A planned rest day keeps the streak alive — rest is part of training. */
+  async function toggleRest(date: string) {
+    const isRest = restDates.has(date);
+    setRestDates(prev => {
+      const next = new Set(prev);
+      if (isRest) next.delete(date); else next.add(date);
+      return next;
+    });
+    try {
+      if (isRest) await deleteRestDay(date); else await saveRestDay(date);
+    } catch {
+      // put it back if the write failed
+      setRestDates(prev => {
+        const next = new Set(prev);
+        if (isRest) next.add(date); else next.delete(date);
+        return next;
+      });
     }
   }
 
@@ -472,7 +517,8 @@ export default function PlannerTab() {
     setPlans(prev => [copy, ...prev]);
   }
 
-  function handleFinish(completed: WorkoutPlan) {
+  function handleFinish(completed: WorkoutPlan, prs: string[] = []) {
+    setFinishedPRs(prs);
     setPlans(prev => prev.map(p => p.id === completed.id ? completed : p));
     setActiveWorkout(null);
     setView(returnTo);
@@ -520,11 +566,26 @@ export default function PlannerTab() {
           </button>
         </div>
 
+        {finishedPRs.length > 0 && (
+          <div className="card p-4 border-fire-600/40 animate-pop-in">
+            <div className="flex items-center gap-2 mb-2">
+              <Trophy size={15} className="text-fire-500" />
+              <p className="text-sm font-bold text-slate-900 dark:text-white">
+                {finishedPRs.length === 1 ? 'Personal best' : `${finishedPRs.length} personal bests`}
+              </p>
+              <button onClick={() => setFinishedPRs([])} className="ml-auto text-xs font-semibold text-slate-400">Dismiss</button>
+            </div>
+            {finishedPRs.map(m => <p key={m} className="text-xs text-slate-600 dark:text-slate-300">{m}</p>)}
+          </div>
+        )}
+
         <ScheduleView
           anchorDate={anchorDate}
           today={today}
           plans={plans}
           runs={plannedRuns}
+          restDates={restDates}
+          onToggleRest={toggleRest}
           onPrevWeek={() => setAnchorDate(d => addDaysLocal(weekStart(d), -7))}
           onNextWeek={() => setAnchorDate(d => addDaysLocal(weekStart(d), 7))}
           onThisWeek={() => setAnchorDate(today)}

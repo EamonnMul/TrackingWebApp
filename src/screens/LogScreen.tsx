@@ -4,7 +4,7 @@ import {
   fetchStravaActivities, importStravaActivity, getStravaStatus,
   StravaActivity, StravaStatus,
 } from '../utils/strava';
-import { Flame, Trash2, SlidersHorizontal, Plus, ChevronDown, X, Pencil, Calendar, ImagePlus, Link2, ChevronRight, GripVertical } from 'lucide-react';
+import { Flame, Trophy, Trash2, SlidersHorizontal, Plus, ChevronDown, X, Pencil, Calendar, ImagePlus, Link2, ChevronRight, GripVertical } from 'lucide-react';
 import { SortableTabBar, TabDef } from '../components/SortableTabBar';
 import FutureMeSection from '../components/FutureMeSection';
 import PlannerTab from '../components/PlannerTab';
@@ -55,6 +55,8 @@ import {
   Habit, HabitEntry, HabitRewardGoal, HabitType, HabitCheckpoint, HabitCompletion, HabitFrequency, WeightUnit, WeightEntry, Todo, RecurrenceRule,
 } from '../types';
 import { deriveStreakState, streakStateNeedsWrite } from '../utils/habitStreak';
+import { checkPR, prMessage } from '../utils/records';
+import { notePR } from '../utils/activity';
 import { ScreenLoader } from '../components/ui';
 
 const today = getTodayString();
@@ -198,6 +200,11 @@ export default function LogScreen() {
 
   // ── Animation state ─────────────────────────────────────────────────────────
   const [newItemId, setNewItemId] = useState<string | null>(null);
+  // Personal bests: sets that beat everything before them, plus the toast.
+  const [prSetIds, setPrSetIds] = useState<Set<string>>(new Set());
+  const [prToast, setPrToast] = useState<string | null>(null);
+  // Earlier days' sets per exercise+date, so checking a PB doesn't refetch every set.
+  const historyCache = useRef<Record<string, WorkoutSet[]>>({});
   const [btnFlash, setBtnFlash] = useState<string | null>(null);
   const [bumpedHabitId, setBumpedHabitId] = useState<string | null>(null);
 
@@ -358,7 +365,27 @@ export default function LogScreen() {
     setTodayWorkout(prev => ({ date: logDate, sets: [...(prev?.sets ?? []), set] }));
     markNew(set.id);
     flashBtn('logSet');
-    await saveSetForExercise(selectedExerciseId, logDate, set);
+    const priorToday = todayWorkout?.sets ?? [];
+    const exId = selectedExerciseId;
+    const exName = exercises.find(e => e.id === exId)?.name ?? DEFAULT_EXERCISE_NAME;
+    await saveSetForExercise(exId, logDate, set);
+
+    // Did that beat everything before it?
+    const key = `${exId}|${logDate}`;
+    let earlier = historyCache.current[key];
+    if (!earlier) {
+      const days = await getAllWorkoutsForExercise(exId).catch(() => [] as DayWorkout[]);
+      earlier = days.filter(d => d.date !== logDate).flatMap(d => d.sets);
+      historyCache.current[key] = earlier;
+    }
+    const pr = checkPR([...earlier, ...priorToday], set);
+    if (pr) {
+      const message = prMessage(set, pr, exName);
+      setPrSetIds(prev => new Set(prev).add(set.id));
+      setPrToast(message);
+      setTimeout(() => setPrToast(t => (t === message ? null : t)), 4000);
+      notePR(today, { date: logDate, exerciseName: exName, message }).catch(() => {});
+    }
   }
 
   async function handleDeleteSet(setId: string) {
@@ -894,6 +921,7 @@ export default function LogScreen() {
                     <div key={g.set.id} className={`flex items-center px-4 py-3 border-t border-slate-100 dark:border-line ${newItemId === g.set.id ? 'animate-pop-in' : ''}`}>
                       <span className="text-xs text-slate-400 font-semibold uppercase tracking-wide w-12">Set {g.n}</span>
                       <span className="flex-1 text-slate-900 dark:text-white font-bold text-lg">{g.set.weight} kg × {g.set.reps}</span>
+                      {prSetIds.has(g.set.id) && <span className="chip-fire mr-2"><Trophy size={10} /> PB</span>}
                       <button onClick={() => handleDeleteSet(g.set.id)} className="text-slate-400 dark:text-slate-600 hover:text-red-400 transition-colors p-1"><Trash2 size={16} /></button>
                     </div>
                   ) : (
@@ -906,6 +934,7 @@ export default function LogScreen() {
                         <div key={s.id} className="flex items-center py-2.5 pr-4 pl-8 border-l-2 border-violet-400 dark:border-violet-600 ml-4">
                           <span className="text-xs text-slate-400 font-semibold uppercase tracking-wide w-12">Set {sn}</span>
                           <span className="flex-1 text-slate-900 dark:text-white font-bold text-lg">{s.weight} kg × {s.reps}</span>
+                          {prSetIds.has(s.id) && <span className="chip-fire mr-2"><Trophy size={10} /> PB</span>}
                           <button onClick={() => handleDeleteSet(s.id)} className="text-slate-400 dark:text-slate-600 hover:text-red-400 transition-colors p-1"><Trash2 size={16} /></button>
                         </div>
                       ))}
@@ -1356,6 +1385,18 @@ export default function LogScreen() {
             setCreateTaskHabit(null);
           }}
         />
+      )}
+
+      {prToast && (
+        <div
+          role="status"
+          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 max-w-[90vw] flex items-center gap-2
+                     bg-ink-elevated border border-fire-600/40 text-white text-xs font-semibold
+                     px-4 py-3 rounded-2xl shadow-glow-fire animate-pop-in"
+        >
+          <Trophy size={14} className="text-fire-500 shrink-0" />
+          <span>Personal best. {prToast}</span>
+        </div>
       )}
     </div>
   );
