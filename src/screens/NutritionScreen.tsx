@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import {
   ScreenLoader, ProgressRing, StatTile, Sparkline, EmptyState, SectionLabel,
-  BottomSheet,
+  BottomSheet, ConfirmDeleteButton,
 } from '../components/ui';
 import AmountPicker from '../components/nutrition/AmountPicker';
 import { resolveLogPortion, multiplier, logAmountText, SERVINGS } from '../utils/portion';
@@ -490,9 +490,7 @@ function EditLogSheet({
       open={!!current} onClose={onClose} eyebrow="Edit" title={current.name}
       footer={
         <div className="flex gap-2">
-          <button onClick={() => { if (confirm('Delete this item?')) onDelete(current.id); }} className="btn-secondary px-4 text-red-400">
-            <Trash2 size={15} />
-          </button>
+          <ConfirmDeleteButton compact onConfirm={() => onDelete(current.id)} />
           <button onClick={save} disabled={!(m > 0)} className="btn-primary flex-1">Save</button>
         </div>
       }

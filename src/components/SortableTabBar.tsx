@@ -64,7 +64,7 @@ function SortableTab({ tab, isActive, dot, onClick, textSize = 'text-xs', active
         {tab.label}
       </button>
       {dot && !isActive && (
-        <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-green-500 pointer-events-none" />
+        <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-success-500 pointer-events-none" />
       )}
     </div>
   );
@@ -106,7 +106,7 @@ export function SortableTabBar({
   return (
     <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
       <SortableContext items={tabs.map(t => t.id)} strategy={horizontalListSortingStrategy}>
-        <div className="flex bg-white dark:bg-ink-surface rounded-2xl p-1 gap-1 shadow-sm border border-slate-200 dark:border-transparent">
+        <div className="card flex p-1 gap-1">
           {tabs.map(tab => (
             <SortableTab
               key={tab.id}

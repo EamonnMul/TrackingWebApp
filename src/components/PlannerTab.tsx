@@ -145,14 +145,14 @@ function ActiveWorkout({ plan, onFinish, onCancel }: {
         const exDone = exRows.filter(r => r.done).length;
         const open = expandedEx === ei;
         return (
-          <div key={ex.id} className="bg-white dark:bg-ink-surface rounded-2xl border border-slate-200 dark:border-transparent shadow-sm overflow-hidden">
+          <div key={ex.id} className="card overflow-hidden">
             <button
               className="w-full flex items-center justify-between px-4 py-3"
               onClick={() => setExpandedEx(open ? null : ei)}
             >
               <div className="flex items-center gap-2">
                 {exDone === ex.sets ? (
-                  <Check size={14} className="text-green-500 shrink-0" />
+                  <Check size={14} className="text-success-500 shrink-0" />
                 ) : (
                   <Dumbbell size={14} className="text-slate-400 shrink-0" />
                 )}
@@ -170,7 +170,7 @@ function ActiveWorkout({ plan, onFinish, onCancel }: {
                   <span>Weight (kg)</span><span>Reps</span><span></span><span></span>
                 </div>
                 {exRows.map(r => (
-                  <div key={r.setIdx} className={`grid grid-cols-[1fr_1fr_auto_auto] gap-2 items-center rounded-xl px-2 py-1.5 transition-colors ${r.done ? 'bg-green-50 dark:bg-green-900/20' : 'bg-slate-50 dark:bg-ink-elevated'}`}>
+                  <div key={r.setIdx} className={`grid grid-cols-[1fr_1fr_auto_auto] gap-2 items-center rounded-xl px-2 py-1.5 transition-colors ${r.done ? 'bg-success-500/10 dark:bg-success-500/20' : 'bg-slate-50 dark:bg-ink-elevated'}`}>
                     <input
                       type="number"
                       value={r.weight}
@@ -188,7 +188,7 @@ function ActiveWorkout({ plan, onFinish, onCancel }: {
                     <span className="text-[10px] text-slate-400">Set {r.setIdx + 1}</span>
                     <button
                       onClick={() => setRow(ei, r.setIdx, { done: !r.done })}
-                      className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors ${r.done ? 'bg-green-500 text-white' : 'bg-slate-200 dark:bg-slate-600 text-slate-400'}`}
+                      className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors ${r.done ? 'bg-success-500 text-white' : 'bg-slate-200 dark:bg-slate-600 text-slate-400'}`}
                     >
                       <Check size={11} />
                     </button>
@@ -290,7 +290,7 @@ function WorkoutBuilder({ initial, initialDate, onSave, onCancel }: {
               <button
                 key={tpl.id}
                 onClick={() => loadTemplate(tpl.id)}
-                className="flex flex-col items-center gap-1 bg-white dark:bg-ink-surface rounded-2xl p-3 border border-slate-200 dark:border-transparent shadow-sm hover:border-cobalt-400 dark:hover:border-cobalt-500 transition-colors"
+                className="card flex flex-col items-center gap-1 p-3 hover:border-cobalt-400 dark:hover:border-cobalt-500 transition-colors"
               >
                 <span className="text-sm font-bold text-slate-900 dark:text-white">{tpl.name}</span>
                 <span className="text-[10px] text-slate-400 text-center leading-tight">{tpl.description}</span>
@@ -330,7 +330,7 @@ function WorkoutBuilder({ initial, initialDate, onSave, onCancel }: {
         <label className="text-[11px] font-bold text-slate-400 uppercase tracking-[0.1em] block mb-2">Exercises</label>
         <div className="space-y-3">
           {exercises.map((ex, idx) => (
-            <div key={ex.id} className="bg-white dark:bg-ink-surface rounded-2xl p-4 border border-slate-200 dark:border-transparent shadow-sm">
+            <div key={ex.id} className="card p-4">
               <div className="flex items-center gap-2 mb-3">
                 <span className="text-[10px] font-bold text-slate-400 w-5 text-center">{idx + 1}</span>
                 <input
@@ -555,7 +555,7 @@ export default function PlannerTab() {
     return (
       <div className="pt-1 space-y-4">
         <div className="flex items-center justify-between px-1">
-          <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
+          <span className="eyebrow">
             Training Plan
           </span>
           <button
@@ -649,7 +649,7 @@ export default function PlannerTab() {
                 </div>
                 <button
                   onClick={() => { setActiveWorkout(p); setView('active'); }}
-                  className="flex items-center gap-1.5 bg-cobalt-500 text-white text-xs font-bold px-3 py-2 rounded-xl hover:bg-cobalt-600 active:scale-95 transition-all"
+                  className="btn-primary flex items-center gap-1.5 text-xs px-3 py-2"
                 >
                   <Play size={11} /> Start
                 </button>
@@ -681,7 +681,7 @@ export default function PlannerTab() {
         <div className="space-y-2">
           {pending.length === 0 ? (
             <div className="text-center py-8">
-              <p className="text-2xl mb-2">🏋️</p>
+              <Dumbbell size={28} className="text-slate-400 mx-auto mb-2" />
               <p className="text-sm text-slate-400">No planned workouts. Hit + to create one.</p>
             </div>
           ) : pending.map(p => (
@@ -731,12 +731,12 @@ function PlanCard({ plan, onStart, onEdit, onDuplicate, onDelete }: {
   const isDone = plan.status === 'done';
 
   return (
-    <div className={`bg-white dark:bg-ink-surface rounded-2xl border shadow-sm overflow-hidden ${isDone ? 'border-green-200 dark:border-green-900/30' : 'border-slate-200 dark:border-transparent'}`}>
+    <div className={`bg-white dark:bg-ink-surface rounded-2xl border shadow-sm overflow-hidden ${isDone ? 'border-success-500/30 dark:border-success-500/30' : 'border-slate-200 dark:border-transparent'}`}>
       <div className="p-4">
         <div className="flex items-start justify-between gap-2">
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-1.5 mb-0.5">
-              {isDone && <Check size={12} className="text-green-500 shrink-0" />}
+              {isDone && <Check size={12} className="text-success-500 shrink-0" />}
               <p className="text-sm font-bold text-slate-900 dark:text-white truncate">{plan.name}</p>
             </div>
             <div className="flex items-center gap-2 text-xs text-slate-400 flex-wrap">
@@ -748,7 +748,7 @@ function PlanCard({ plan, onStart, onEdit, onDuplicate, onDelete }: {
               )}
               <span>{plan.exercises.length} exercises</span>
               {isDone && plan.completedAt && (
-                <span className="text-green-600 dark:text-green-400">
+                <span className="text-success-600 dark:text-success-400">
                   Completed {new Date(plan.completedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
                 </span>
               )}
@@ -759,7 +759,7 @@ function PlanCard({ plan, onStart, onEdit, onDuplicate, onDelete }: {
             {onStart && (
               <button
                 onClick={onStart}
-                className="flex items-center gap-1 bg-cobalt-500 text-white text-xs font-bold px-3 py-1.5 rounded-xl hover:bg-cobalt-600 active:scale-95 transition-all"
+                className="btn-primary flex items-center gap-1 text-xs px-3 py-1.5"
               >
                 <Play size={10} /> Start
               </button>

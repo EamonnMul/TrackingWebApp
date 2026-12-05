@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Trash2 } from 'lucide-react';
-import { BottomSheet, Stepper } from '../ui';
+import { BottomSheet, Stepper, ConfirmDeleteButton } from '../ui';
 import { PlannedRun, RunType } from '../../types';
 import { savePlannedRun, deletePlannedRun } from '../../utils/storage';
 
@@ -81,7 +81,6 @@ export default function RunPlanSheet({
 
   async function remove() {
     if (!existing) return;
-    if (!confirm('Delete this planned run?')) return;
     setBusy(true); setError(null);
     try {
       await deletePlannedRun(existing.id);
@@ -105,9 +104,7 @@ export default function RunPlanSheet({
           {error && <p className="text-xs font-semibold text-red-400">{error}</p>}
           <div className="flex gap-2">
             {existing && !isLog && (
-              <button onClick={remove} className="btn-secondary px-4 text-red-400" aria-label="Delete">
-                <Trash2 size={15} />
-              </button>
+              <ConfirmDeleteButton compact disabled={busy} onConfirm={remove} />
             )}
             <button disabled={busy} onClick={isLog ? logRun : save} className="btn-primary flex-1">
               {busy ? 'Saving…' : isLog ? 'Log run' : existing ? 'Save changes' : 'Add to plan'}

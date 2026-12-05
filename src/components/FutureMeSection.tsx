@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Plus, Trash2, Edit2, CheckCircle2 } from 'lucide-react';
+import { Plus, Trash2, Edit2, CheckCircle2, Mail } from 'lucide-react';
 import { getAllFutureMeMessages, saveFutureMeMessage, deleteFutureMeMessage } from '../utils/storage';
 import { FutureMeMessage } from '../types';
 
@@ -90,16 +90,16 @@ export default function FutureMeSection() {
       {/* Header */}
       <div className="flex items-center justify-between px-1 mb-3">
         <div className="flex items-center gap-2">
-          <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Future Me</span>
+          <span className="eyebrow">Future Me</span>
           {pending.length > 0 && (
-            <span className="bg-violet-600 text-white text-[10px] font-bold rounded-full px-1.5 py-0.5 leading-none">
+            <span className="bg-cobalt-600 text-white text-[10px] font-bold rounded-full px-1.5 py-0.5 leading-none">
               {pending.length}
             </span>
           )}
         </div>
         <button
           onClick={() => openCompose()}
-          className="text-violet-500 text-xs font-semibold flex items-center gap-1 hover:text-violet-400 transition-colors"
+          className="text-cobalt-500 text-xs font-semibold flex items-center gap-1 hover:text-cobalt-400 transition-colors"
         >
           <Plus size={12} /> Write
         </button>
@@ -127,12 +127,12 @@ export default function FutureMeSection() {
         <div className="space-y-2">
           {pending.length === 0 ? (
             <div className="text-center py-8">
-              <p className="text-2xl mb-2">✉️</p>
+              <Mail size={28} className="text-slate-400 mx-auto mb-2" />
               <p className="text-sm text-slate-400">Write a message to your future self.</p>
             </div>
           ) : pending.map(m => (
-            <div key={m.id} className="bg-white dark:bg-ink-surface rounded-2xl p-4 border border-slate-200 dark:border-transparent shadow-sm">
-              <p className="text-sm text-slate-500 dark:text-slate-600 italic mb-2">✉️ Sealed — opens {fmtDate(m.deliverAt)}</p>
+            <div key={m.id} className="card p-4">
+              <p className="text-sm text-slate-500 dark:text-slate-600 italic mb-2">Sealed · opens {fmtDate(m.deliverAt)}</p>
               <div className="flex justify-end gap-3">
                 <button onClick={() => openCompose(m)} className="text-slate-400 hover:text-cobalt-400 transition-colors">
                   <Edit2 size={13} />
@@ -154,8 +154,8 @@ export default function FutureMeSection() {
               <p className="text-sm text-slate-400">No delivered messages yet.</p>
             </div>
           ) : delivered.map(m => (
-            <div key={m.id} className="bg-white dark:bg-ink-surface rounded-2xl p-4 border border-violet-200 dark:border-violet-900/30 shadow-sm">
-              <div className="flex items-center gap-1.5 text-violet-500 text-[10px] font-bold uppercase tracking-wider mb-2">
+            <div key={m.id} className="card p-4 border-cobalt-500/30 dark:border-cobalt-500/30">
+              <div className="flex items-center gap-1.5 text-cobalt-500 text-[10px] font-bold uppercase tracking-wider mb-2">
                 <CheckCircle2 size={11} />
                 <span>Delivered {m.deliveredAt ? fmtDate(m.deliveredAt) : ''}</span>
               </div>
@@ -175,7 +175,7 @@ export default function FutureMeSection() {
         <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center px-4 pb-6 sm:pb-0">
           <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setComposing(false)} />
           <div className="relative w-full max-w-sm bg-white dark:bg-ink-surface rounded-3xl shadow-2xl p-6 animate-pop-in">
-            <p className="text-[11px] font-bold text-violet-500 uppercase tracking-[0.12em] mb-1">
+            <p className="text-[11px] font-bold text-cobalt-500 uppercase tracking-[0.12em] mb-1">
               {editing ? 'Edit message' : 'Write to Future Me'}
             </p>
             <h2 className="text-lg font-bold text-slate-900 dark:text-white mb-5">
@@ -192,7 +192,7 @@ export default function FutureMeSection() {
                 placeholder="Hey future me, I'm proud of you for..."
                 rows={4}
                 autoFocus
-                className="w-full bg-slate-50 dark:bg-ink-elevated text-slate-900 dark:text-white placeholder-slate-400 rounded-xl px-3.5 py-2.5 text-sm resize-none outline-none border-2 border-transparent focus:border-violet-400 transition-colors"
+                className="w-full bg-slate-50 dark:bg-ink-elevated text-slate-900 dark:text-white placeholder-slate-400 rounded-xl px-3.5 py-2.5 text-sm resize-none outline-none border-2 border-transparent focus:border-cobalt-400 transition-colors"
               />
             </div>
 
@@ -205,7 +205,7 @@ export default function FutureMeSection() {
                 value={deliverAt}
                 min={minDatetime()}
                 onChange={e => setDeliverAt(e.target.value)}
-                className="w-full bg-slate-50 dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-3.5 py-2.5 text-sm outline-none border-2 border-transparent focus:border-violet-400 transition-colors"
+                className="w-full bg-slate-50 dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-3.5 py-2.5 text-sm outline-none border-2 border-transparent focus:border-cobalt-400 transition-colors"
               />
             </div>
 
@@ -219,7 +219,7 @@ export default function FutureMeSection() {
               <button
                 onClick={handleSave}
                 disabled={saving || !canSave}
-                className="flex-1 py-3 rounded-2xl text-sm font-bold bg-violet-600 hover:bg-violet-700 active:scale-95 text-white transition-all disabled:opacity-40 shadow-lg shadow-violet-500/20"
+                className="flex-1 py-3 rounded-2xl text-sm font-bold bg-cobalt-600 hover:bg-cobalt-700 active:scale-95 text-white transition-all disabled:opacity-40 shadow-lg shadow-cobalt-500/20"
               >
                 {saving ? 'Saving…' : editing ? 'Update →' : 'Send to future me →'}
               </button>

@@ -83,7 +83,7 @@ export default function DailyCheckIn({ onDismiss }: { onDismiss: () => void }) {
 
         {/* Header */}
         <div className="mb-5">
-          <p className="text-[11px] font-bold text-violet-500 uppercase tracking-[0.12em] mb-1">Daily Check-In</p>
+          <p className="text-[11px] font-bold text-cobalt-500 uppercase tracking-[0.12em] mb-1">Daily Check-In</p>
           <h2 className="text-xl font-bold text-slate-900 dark:text-white leading-snug">
             How's today looking?
           </h2>
@@ -117,7 +117,7 @@ export default function DailyCheckIn({ onDismiss }: { onDismiss: () => void }) {
             onChange={e => setGratitude(e.target.value)}
             placeholder="Something good, however small..."
             rows={2}
-            className="w-full bg-slate-50 dark:bg-ink-elevated text-slate-900 dark:text-white placeholder-slate-400 rounded-xl px-3.5 py-2.5 text-sm resize-none outline-none border-2 border-transparent focus:border-violet-400 transition-colors"
+            className="w-full bg-slate-50 dark:bg-ink-elevated text-slate-900 dark:text-white placeholder-slate-400 rounded-xl px-3.5 py-2.5 text-sm resize-none outline-none border-2 border-transparent focus:border-cobalt-400 transition-colors"
           />
         </div>
 
@@ -131,7 +131,7 @@ export default function DailyCheckIn({ onDismiss }: { onDismiss: () => void }) {
             onChange={e => setTasks(e.target.value)}
             placeholder={"Finish report\nGym\nCall mum"}
             rows={3}
-            className="w-full bg-slate-50 dark:bg-ink-elevated text-slate-900 dark:text-white placeholder-slate-400 rounded-xl px-3.5 py-2.5 text-sm resize-none outline-none border-2 border-transparent focus:border-violet-400 transition-colors"
+            className="w-full bg-slate-50 dark:bg-ink-elevated text-slate-900 dark:text-white placeholder-slate-400 rounded-xl px-3.5 py-2.5 text-sm resize-none outline-none border-2 border-transparent focus:border-cobalt-400 transition-colors"
           />
         </div>
 
@@ -146,7 +146,7 @@ export default function DailyCheckIn({ onDismiss }: { onDismiss: () => void }) {
           <button
             onClick={handleSave}
             disabled={saving}
-            className="flex-1 py-3 rounded-2xl text-sm font-bold bg-violet-600 hover:bg-violet-700 active:scale-95 text-white transition-all disabled:opacity-60 shadow-lg shadow-violet-500/20"
+            className="flex-1 py-3 rounded-2xl text-sm font-bold bg-cobalt-600 hover:bg-cobalt-700 active:scale-95 text-white transition-all disabled:opacity-60 shadow-lg shadow-cobalt-500/20"
           >
             {saving ? 'Saving…' : 'Save & start →'}
           </button>

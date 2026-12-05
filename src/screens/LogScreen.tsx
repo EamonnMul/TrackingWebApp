@@ -4,7 +4,7 @@ import {
   fetchStravaActivities, importStravaActivity, getStravaStatus,
   StravaActivity, StravaStatus,
 } from '../utils/strava';
-import { Flame, Trophy, Trash2, SlidersHorizontal, Plus, ChevronDown, X, Pencil, Calendar, ImagePlus, Link2, ChevronRight, GripVertical } from 'lucide-react';
+import { Flame, Trophy, Trash2, SlidersHorizontal, Plus, ChevronDown, X, Pencil, Calendar, ImagePlus, Link2, ChevronRight, GripVertical, Check, MapPin, Gift, UserRound, CalendarDays, Zap, Wind } from 'lucide-react';
 import { SortableTabBar, TabDef } from '../components/SortableTabBar';
 import FutureMeSection from '../components/FutureMeSection';
 import PlannerTab from '../components/PlannerTab';
@@ -55,9 +55,9 @@ import {
   Habit, HabitEntry, HabitRewardGoal, HabitType, HabitCheckpoint, HabitCompletion, HabitFrequency, WeightUnit, WeightEntry, Todo, RecurrenceRule,
 } from '../types';
 import { deriveStreakState, streakStateNeedsWrite } from '../utils/habitStreak';
-import { checkPR, prMessage } from '../utils/records';
+import { checkPR, prMessage, estimated1RM } from '../utils/records';
 import { notePR } from '../utils/activity';
-import { ScreenLoader } from '../components/ui';
+import { ScreenLoader, ProgressRing } from '../components/ui';
 
 const today = getTodayString();
 
@@ -205,6 +205,8 @@ export default function LogScreen() {
   const [prToast, setPrToast] = useState<string | null>(null);
   // Earlier days' sets per exercise+date, so checking a PB doesn't refetch every set.
   const historyCache = useRef<Record<string, WorkoutSet[]>>({});
+  // The bests to beat for the selected lift, shown in the hero card.
+  const [bests, setBests] = useState<{ weight: number; e1rm: number } | null>(null);
   const [btnFlash, setBtnFlash] = useState<string | null>(null);
   const [bumpedHabitId, setBumpedHabitId] = useState<string | null>(null);
 
@@ -318,6 +320,23 @@ export default function LogScreen() {
       setTodayHabitEntries(entryMap);
     });
   }, [logDate]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The numbers to beat for this lift (earlier days only; today's sets add live).
+  useEffect(() => {
+    let cancelled = false;
+    setBests(null);
+    getAllWorkoutsForExercise(selectedExerciseId).then(days => {
+      if (cancelled) return;
+      const earlier = days.filter(d => d.date !== logDate).flatMap(d => d.sets);
+      historyCache.current[`${selectedExerciseId}|${logDate}`] = earlier;
+      if (!earlier.length) { setBests({ weight: 0, e1rm: 0 }); return; }
+      setBests({
+        weight: Math.max(...earlier.map(x => x.weight)),
+        e1rm: Math.max(...earlier.map(x => estimated1RM(x.weight, x.reps))),
+      });
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [selectedExerciseId, logDate]);
 
   // Reload workout when exercise changes
   useEffect(() => {
@@ -781,36 +800,45 @@ export default function LogScreen() {
       {/* ── Lifting Tab ──────────────────────────────────────────────────────── */}
       {logTab === 'lifting' && (
         <>
-          {/* Target Card */}
-          {tracksTarget && (
-            <div className="bg-white dark:bg-ink-surface rounded-2xl p-4 shadow-sm border border-slate-200 dark:border-transparent">
-              <div className="flex items-center gap-3">
-                <Flame size={18} className={targetMet ? 'text-green-400' : 'text-orange-400'} />
-                <div className="flex-1 h-2 bg-slate-100 dark:bg-ink-elevated rounded-full overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-500 ${targetMet ? 'bg-green-500' : 'bg-cobalt-500'}`}
-                    style={{ width: `${pct}%` }}
-                  />
+          {/* Hero: today's work on this lift and the numbers to beat */}
+          <div className={`card-elevated p-4 ${targetMet ? 'border-success-500/40' : ''}`}>
+            <div className="flex items-center gap-4">
+              <ProgressRing pct={tracksTarget ? pct : (sets.length ? 100 : 0)} size={64} stroke={5}>
+                <div className="flex flex-col items-center leading-none">
+                  <span className="tabular text-base font-extrabold text-slate-900 dark:text-white">{totalReps}</span>
+                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider mt-0.5">reps</span>
                 </div>
-                <span className={`text-sm font-bold w-9 text-right ${targetMet ? 'text-green-400' : 'text-cobalt-400'}`}>{pct}%</span>
-                <button onClick={() => setShowTargetEdit(t => !t)} className="text-slate-400 hover:text-slate-600 dark:text-slate-600 dark:hover:text-slate-400 transition-colors ml-1">
+              </ProgressRing>
+              <div className="flex-1 min-w-0">
+                <p className="eyebrow mb-0.5">{targetMet ? 'Target hit' : tracksTarget ? `Target ${effectiveTarget} reps` : 'Today'}</p>
+                <p className="text-[15px] font-bold text-slate-900 dark:text-white truncate">{selectedExercise.name}</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular">
+                  {sets.length} set{sets.length !== 1 ? 's' : ''}
+                  {bests && bests.weight > 0 && <> · best {bests.weight} kg · e1RM {Math.round(bests.e1rm)} kg</>}
+                </p>
+              </div>
+              {tracksTarget && (
+                <button
+                  onClick={() => setShowTargetEdit(t => !t)}
+                  className="btn-icon shrink-0"
+                  aria-label="Adjust rep target"
+                >
                   <SlidersHorizontal size={15} />
                 </button>
-              </div>
-              {showTargetEdit && (
-                <div className="flex items-center gap-2 mt-3 pt-3 border-t border-slate-100 dark:border-line">
-                  <button onClick={() => adjustTarget(-5)} className="w-8 h-8 rounded-full bg-slate-100 dark:bg-ink-elevated text-slate-700 dark:text-slate-300 text-lg hover:bg-slate-200 dark:hover:bg-ink-elevated transition-colors">−</button>
-                  <span className="text-slate-600 dark:text-slate-300 text-sm flex-1 text-center">{effectiveTarget} reps target</span>
-                  <button onClick={() => adjustTarget(5)} className="w-8 h-8 rounded-full bg-slate-100 dark:bg-ink-elevated text-slate-700 dark:text-slate-300 text-lg hover:bg-slate-200 dark:hover:bg-ink-elevated transition-colors">+</button>
-                </div>
               )}
-              {targetMet && <p className="text-green-400 text-xs font-semibold mt-2">Daily target hit.</p>}
             </div>
-          )}
+            {tracksTarget && showTargetEdit && (
+              <div className="flex items-center gap-2 mt-3 pt-3 border-t border-slate-100 dark:border-line">
+                <button onClick={() => adjustTarget(-5)} className="btn-icon" aria-label="Lower target">−</button>
+                <span className="text-slate-600 dark:text-slate-300 text-sm flex-1 text-center tabular">{effectiveTarget} reps target</span>
+                <button onClick={() => adjustTarget(5)} className="btn-icon" aria-label="Raise target">+</button>
+              </div>
+            )}
+          </div>
 
           {/* Exercise Selector */}
-          <div className="bg-white dark:bg-ink-surface rounded-2xl p-4 shadow-sm border border-slate-200 dark:border-transparent">
-            <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-3">Exercise</span>
+          <div className="card p-4">
+            <span className="eyebrow block mb-3">Exercise</span>
             <button
               onClick={() => { setShowExerciseDropdown(d => !d); setShowAddExercise(false); setNewExerciseName(''); }}
               className="w-full flex items-center justify-between bg-slate-100 dark:bg-ink-elevated hover:bg-slate-200 dark:hover:bg-ink-elevated rounded-xl px-4 py-3 transition-colors"
@@ -822,7 +850,7 @@ export default function LogScreen() {
             {showExerciseDropdown && (
               <div className="mt-2 bg-slate-100 dark:bg-ink-elevated rounded-xl overflow-hidden">
                 {exercises.map(ex => (
-                  <div key={ex.id} className="flex items-center border-b border-slate-200 dark:border-[#253347] last:border-0">
+                  <div key={ex.id} className="flex items-center border-b border-slate-200 dark:border-line last:border-0">
                     <button onClick={() => handleSelectExercise(ex.id)} className="flex-1 flex items-center gap-3 px-4 py-3 text-left hover:bg-slate-200 dark:hover:bg-ink-elevated transition-colors">
                       <div className={`w-4 h-4 rounded-full border-2 flex items-center justify-center flex-shrink-0 ${ex.id === selectedExerciseId ? 'border-cobalt-500 bg-cobalt-500' : 'border-slate-400 dark:border-slate-600'}`}>
                         {ex.id === selectedExerciseId && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
@@ -836,7 +864,7 @@ export default function LogScreen() {
                     )}
                   </div>
                 ))}
-                <div className="border-t border-slate-200 dark:border-[#253347]">
+                <div className="border-t border-slate-200 dark:border-line">
                   {!showAddExercise ? (
                     <button onClick={() => { setShowAddExercise(true); setTimeout(() => addExerciseInputRef.current?.focus(), 50); }} className="w-full flex items-center gap-3 px-4 py-3 text-sm text-cobalt-500 hover:bg-slate-200 dark:hover:bg-ink-elevated transition-colors">
                       <Plus size={15} /> Add exercise
@@ -846,9 +874,9 @@ export default function LogScreen() {
                       <input ref={addExerciseInputRef} value={newExerciseName} onChange={e => setNewExerciseName(e.target.value)}
                         onKeyDown={e => { if (e.key === 'Enter') handleAddExercise(); if (e.key === 'Escape') { setShowAddExercise(false); setNewExerciseName(''); } }}
                         placeholder="Exercise name"
-                        className="flex-1 bg-white dark:bg-ink text-slate-900 dark:text-white rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-cobalt-500 placeholder:text-slate-400 dark:placeholder:text-slate-600 border border-slate-200 dark:border-transparent"
+                        className="input flex-1 dark:bg-ink"
                       />
-                      <button onClick={handleAddExercise} className="px-3 py-2 bg-cobalt-500 hover:bg-cobalt-600 text-white text-sm font-semibold rounded-xl transition-colors">Add</button>
+                      <button onClick={handleAddExercise} className="btn-primary px-3 py-2 text-sm font-semibold">Add</button>
                     </div>
                   )}
                 </div>
@@ -881,8 +909,8 @@ export default function LogScreen() {
               { label: 'Top Weight', value: todayWorkout ? `${getMaxWeight(todayWorkout)} kg` : '—' },
               { label: 'Total Reps', value: totalReps },
             ].map(stat => (
-              <div key={stat.label} className="bg-white dark:bg-ink-surface rounded-2xl p-3 text-center shadow-sm border border-slate-200 dark:border-transparent">
-                <div className="text-xl font-extrabold text-slate-900 dark:text-white">{stat.value}</div>
+              <div key={stat.label} className="card p-3 text-center">
+                <div className="tabular text-xl font-extrabold text-slate-900 dark:text-white">{stat.value}</div>
                 <div className="text-xs text-slate-400 mt-0.5">{stat.label}</div>
               </div>
             ))}
@@ -890,12 +918,12 @@ export default function LogScreen() {
 
           {/* Today's Sets */}
           {sets.length > 0 && (
-            <div className="bg-white dark:bg-ink-surface rounded-2xl overflow-hidden shadow-sm border border-slate-200 dark:border-transparent">
+            <div className="card overflow-hidden">
               <button
                 onClick={() => setShowSets(s => !s)}
                 className="w-full flex items-center justify-between px-4 pt-3 pb-3"
               >
-                <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">{logDate === today ? "Today's" : formatDate(logDate)} Sets — {sets.length} logged</span>
+                <span className="eyebrow">{logDate === today ? "Today's" : formatDate(logDate)} Sets — {sets.length} logged</span>
                 <ChevronDown size={14} className={`text-slate-400 transition-transform duration-200 ${showSets ? 'rotate-180' : ''}`} />
               </button>
               {showSets && (() => {
@@ -927,11 +955,11 @@ export default function LogScreen() {
                   ) : (
                     <div key={g.gid} className={`border-t border-slate-100 dark:border-line ${g.items.some(it => newItemId === it.set.id) ? 'animate-pop-in' : ''}`}>
                       <div className="flex items-center gap-2 px-4 pt-2 pb-0.5">
-                        <span className="text-xs font-bold text-violet-500 uppercase tracking-wider">Superset</span>
-                        <div className="flex-1 h-px bg-violet-200 dark:bg-violet-900/40" />
+                        <span className="text-xs font-bold text-cobalt-500 uppercase tracking-wider">Superset</span>
+                        <div className="flex-1 h-px bg-cobalt-500/30 dark:bg-cobalt-500/40" />
                       </div>
                       {g.items.map(({ set: s, n: sn }) => (
-                        <div key={s.id} className="flex items-center py-2.5 pr-4 pl-8 border-l-2 border-violet-400 dark:border-violet-600 ml-4">
+                        <div key={s.id} className="flex items-center py-2.5 pr-4 pl-8 border-l-2 border-cobalt-400 dark:border-cobalt-600 ml-4">
                           <span className="text-xs text-slate-400 font-semibold uppercase tracking-wide w-12">Set {sn}</span>
                           <span className="flex-1 text-slate-900 dark:text-white font-bold text-lg">{s.weight} kg × {s.reps}</span>
                           {prSetIds.has(s.id) && <span className="chip-fire mr-2"><Trophy size={10} /> PB</span>}
@@ -946,13 +974,13 @@ export default function LogScreen() {
           )}
 
           {/* Add Set */}
-          <div className="bg-white dark:bg-ink-surface rounded-2xl p-4 space-y-4 shadow-sm border border-slate-200 dark:border-transparent">
-            <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Add Set</span>
+          <div className="card p-4 space-y-4">
+            <span className="eyebrow">Add Set</span>
             <div>
               <label className="text-slate-400 text-xs mb-2 block">Weight (kg)</label>
               <div className="flex items-center gap-3">
                 <button className="stepper-btn" onClick={() => setWeight(w => Math.max(0, +(w - 0.5).toFixed(1)))}>−</button>
-                <span className="text-slate-900 dark:text-white font-extrabold text-3xl flex-1 text-center">{weight}</span>
+                <span className="tabular text-slate-900 dark:text-white font-extrabold text-3xl flex-1 text-center">{weight}</span>
                 <button className="stepper-btn" onClick={() => setWeight(w => +(w + 0.5).toFixed(1))}>+</button>
               </div>
               <div className="flex gap-2 mt-2 justify-center">
@@ -968,21 +996,21 @@ export default function LogScreen() {
               <label className="text-slate-400 text-xs mb-2 block">Reps</label>
               <div className="flex items-center gap-3">
                 <button className="stepper-btn" onClick={() => setReps(r => Math.max(1, r - 1))}>−</button>
-                <span className="text-slate-900 dark:text-white font-extrabold text-3xl flex-1 text-center">{reps}</span>
+                <span className="tabular text-slate-900 dark:text-white font-extrabold text-3xl flex-1 text-center">{reps}</span>
                 <button className="stepper-btn" onClick={() => setReps(r => r + 1)}>+</button>
               </div>
             </div>
             <div className="flex items-center justify-between pt-1">
               <div>
                 <span className="text-slate-400 text-xs">Superset</span>
-                {supersetGroupId && <p className="text-violet-500 text-xs mt-0.5">Active — log each set, then turn off</p>}
+                {supersetGroupId && <p className="text-cobalt-500 text-xs mt-0.5">Active — log each set, then turn off</p>}
               </div>
               <button onClick={() => setSupersetGroupId(id => id ? null : Date.now().toString())}
-                className={`w-10 h-5 rounded-full transition-colors relative flex-shrink-0 ${supersetGroupId ? 'bg-violet-500' : 'bg-slate-200 dark:bg-slate-700'}`}>
+                className={`w-10 h-5 rounded-full transition-colors relative flex-shrink-0 ${supersetGroupId ? 'bg-cobalt-500' : 'bg-slate-200 dark:bg-slate-700'}`}>
                 <div className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-transform ${supersetGroupId ? 'translate-x-5' : 'translate-x-0.5'}`} />
               </button>
             </div>
-            <button onClick={() => handleLogSet()} className={`w-full py-3.5 active:scale-[0.98] text-white font-bold rounded-xl transition-all ${supersetGroupId ? 'bg-violet-600 hover:bg-violet-500' : 'bg-cobalt-500 hover:bg-cobalt-600'} ${btnFlash === 'logSet' ? 'animate-btn-success' : ''}`}>
+            <button onClick={() => handleLogSet()} className={`w-full py-3.5 active:scale-[0.98] text-white font-bold rounded-xl transition-all ${supersetGroupId ? 'bg-cobalt-600 hover:bg-cobalt-500' : 'bg-cobalt-500 hover:bg-cobalt-600'} ${btnFlash === 'logSet' ? 'animate-btn-success' : ''}`}>
               Log Set
             </button>
           </div>
@@ -993,7 +1021,7 @@ export default function LogScreen() {
       {logTab === 'habits' && (
         <div className="space-y-3">
           <div className="flex items-center justify-between px-1">
-            <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Today's Habits</span>
+            <span className="eyebrow">Today's Habits</span>
             <div className="flex gap-3">
               <button onClick={() => setShowManageHabits(m => !m)} className="text-slate-400 text-xs hover:text-slate-600 dark:hover:text-slate-300 transition-colors">
                 {showManageHabits ? 'Done' : 'Manage'}
@@ -1079,21 +1107,21 @@ export default function LogScreen() {
               <>
                 {amHabits.length > 0 && (
                   <>
-                    <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider px-1 pt-1">Morning</div>
+                    <div className="eyebrow px-1 pt-1">Morning</div>
                     {topSentinel(amHabits[0].id)}
                     {amHabits.map(renderHabit)}
                   </>
                 )}
                 {pmHabits.length > 0 && (
                   <>
-                    <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider px-1 pt-2">Evening</div>
+                    <div className="eyebrow px-1 pt-2">Evening</div>
                     {topSentinel(pmHabits[0].id)}
                     {pmHabits.map(renderHabit)}
                   </>
                 )}
                 {ungrouped.length > 0 && (
                   <>
-                    <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider px-1 pt-2">Other</div>
+                    <div className="eyebrow px-1 pt-2">Other</div>
                     {topSentinel(ungrouped[0].id)}
                     {ungrouped.map(renderHabit)}
                   </>
@@ -1111,7 +1139,7 @@ export default function LogScreen() {
           {/* Reward section */}
           <div className="pt-1">
             <div className="flex items-center justify-between px-1 mb-2">
-              <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Reward Fund</span>
+              <span className="eyebrow">Reward Fund</span>
             </div>
             <HabitRewardCard
               reward={habitReward}
@@ -1131,9 +1159,9 @@ export default function LogScreen() {
       {logTab === 'running' && (
         <>
           {/* Weekly Volume */}
-          <div className="bg-white dark:bg-ink-surface rounded-2xl p-4 shadow-sm border border-slate-200 dark:border-transparent">
+          <div className="card p-4">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">This Week</span>
+              <span className="eyebrow">This Week</span>
               <span className="text-xs text-slate-400">Mon – today</span>
             </div>
             <div className="mt-2 flex items-baseline gap-1">
@@ -1143,11 +1171,11 @@ export default function LogScreen() {
           </div>
 
           {/* Log Run */}
-          <div className="bg-white dark:bg-ink-surface rounded-2xl p-4 space-y-3 shadow-sm border border-slate-200 dark:border-transparent">
-            <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">Log Run</span>
+          <div className="card p-4 space-y-3">
+            <span className="eyebrow block">Log Run</span>
             <div className="flex items-center gap-3">
               <button className="stepper-btn" onClick={() => setRunDist(d => Math.max(0.5, +(d - 0.5).toFixed(1)))}>−</button>
-              <span className="text-slate-900 dark:text-white font-extrabold text-3xl flex-1 text-center">{runDist} km</span>
+              <span className="tabular text-slate-900 dark:text-white font-extrabold text-3xl flex-1 text-center">{runDist} km</span>
               <button className="stepper-btn" onClick={() => setRunDist(d => +(d + 0.5).toFixed(1))}>+</button>
             </div>
             <button onClick={handleLogRun} className={`w-full py-3.5 bg-slate-100 dark:bg-ink-elevated hover:bg-slate-200 dark:hover:bg-ink-elevated active:scale-[0.98] text-slate-900 dark:text-white font-bold rounded-xl transition-all ${btnFlash === 'logRun' ? 'animate-btn-success' : ''}`}>
@@ -1170,7 +1198,7 @@ export default function LogScreen() {
 
           {/* Import from Strava */}
           {stravaStatus?.connected && (
-            <div className="bg-white dark:bg-ink-surface rounded-2xl overflow-hidden shadow-sm border border-slate-200 dark:border-transparent">
+            <div className="card overflow-hidden">
               <button
                 onClick={() => showStravaPanel ? setShowStravaPanel(false) : handleOpenStravaPanel()}
                 className="w-full flex items-center px-4 py-3 hover:bg-slate-50 dark:hover:bg-ink-elevated transition-colors"
@@ -1178,7 +1206,7 @@ export default function LogScreen() {
                 <div className="w-6 h-6 rounded-full bg-[#FC4C02]/10 flex items-center justify-center mr-2.5 flex-shrink-0">
                   <span className="text-[#FC4C02] font-extrabold text-[10px]">S</span>
                 </div>
-                <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider flex-1 text-left">Import from Strava</span>
+                <span className="eyebrow flex-1 text-left">Import from Strava</span>
                 <ChevronRight size={14} className={`text-slate-400 transition-transform duration-200 ${showStravaPanel ? 'rotate-90' : ''}`} />
               </button>
 
@@ -1209,7 +1237,7 @@ export default function LogScreen() {
                           <p className="text-slate-400 text-xs">{act.type} · {act.distance_km} km · {new Date(act.start_date).toLocaleDateString()}</p>
                         </div>
                         {alreadyDone ? (
-                          <span className="text-green-500 text-xs font-semibold ml-3 flex-shrink-0">Logged</span>
+                          <span className="text-success-500 text-xs font-semibold ml-3 flex-shrink-0">Logged</span>
                         ) : (
                           <button
                             onClick={() => handleImportActivity(act)}
@@ -1254,10 +1282,10 @@ export default function LogScreen() {
           )}
 
           {/* New entry form */}
-          <div className="bg-white dark:bg-ink-surface rounded-2xl p-4 space-y-3 shadow-sm border border-slate-200 dark:border-transparent">
+          <div className="card p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Gratitude</span>
-              {gratitudeSaved && <span className="text-green-400 text-xs font-semibold">Saved</span>}
+              <span className="eyebrow">Gratitude</span>
+              {gratitudeSaved && <span className="text-success-400 text-xs font-semibold">Saved</span>}
             </div>
 
             {/* Photo preview */}
@@ -1273,7 +1301,7 @@ export default function LogScreen() {
 
             <textarea value={newGratitude} onChange={e => setNewGratitude(e.target.value)}
               placeholder="What are you grateful for?" rows={2}
-              className="w-full bg-slate-100 dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-3 py-2.5 text-sm resize-none focus:outline-none focus:ring-1 focus:ring-cobalt-500 placeholder:text-slate-400 dark:placeholder:text-slate-600"
+              className="input resize-none"
             />
 
             {photoError && <p className="text-red-400 text-xs">{photoError}</p>}
@@ -1310,8 +1338,8 @@ export default function LogScreen() {
       {logTab === 'weight' && (
         <div className="space-y-4">
           {/* Unit Selector */}
-          <div className="bg-white dark:bg-ink-surface rounded-2xl p-4 shadow-sm border border-slate-200 dark:border-transparent">
-            <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-3">Unit</span>
+          <div className="card p-4">
+            <span className="eyebrow block mb-3">Unit</span>
             <div className="grid grid-cols-3 gap-2">
               {(['kg', 'lbs', 'stone'] as WeightUnit[]).map(u => (
                 <button key={u} onClick={() => handleChangeUnit(u)}
@@ -1323,11 +1351,11 @@ export default function LogScreen() {
           </div>
 
           {/* Log Weight */}
-          <div className="bg-white dark:bg-ink-surface rounded-2xl p-4 space-y-3 shadow-sm border border-slate-200 dark:border-transparent">
-            <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">Log Weight</span>
+          <div className="card p-4 space-y-3">
+            <span className="eyebrow block">Log Weight</span>
             <div className="flex items-center gap-3">
               <button className="stepper-btn" onClick={() => setWeightDisplayValue(v => +(Math.max(WEIGHT_MIN, v - WEIGHT_STEP)).toFixed(1))}>−</button>
-              <span className="text-slate-900 dark:text-white font-extrabold text-3xl flex-1 text-center">{weightDisplayValue} {weightUnit}</span>
+              <span className="tabular text-slate-900 dark:text-white font-extrabold text-3xl flex-1 text-center">{weightDisplayValue} {weightUnit}</span>
               <button className="stepper-btn" onClick={() => setWeightDisplayValue(v => +(v + WEIGHT_STEP).toFixed(1))}>+</button>
             </div>
             <div className="flex gap-2 justify-center">
@@ -1343,8 +1371,8 @@ export default function LogScreen() {
               {logDate === today ? "Log Today's Weight" : `Log Weight for ${formatDate(logDate)}`}
             </button>
             {todayWeightEntry && (
-              <p className="text-green-400 text-xs text-center font-semibold">
-                Logged ✓ ({kgToUnit(todayWeightEntry.kg, weightUnit)} {weightUnit})
+              <p className="text-success-400 text-xs text-center font-semibold">
+                Logged ({kgToUnit(todayWeightEntry.kg, weightUnit)} {weightUnit})
               </p>
             )}
           </div>
@@ -1390,9 +1418,7 @@ export default function LogScreen() {
       {prToast && (
         <div
           role="status"
-          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 max-w-[90vw] flex items-center gap-2
-                     bg-ink-elevated border border-fire-600/40 text-white text-xs font-semibold
-                     px-4 py-3 rounded-2xl shadow-glow-fire animate-pop-in"
+          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 max-w-[90vw] flex items-center gap-2 bg-ink-elevated border border-fire-600/40 text-white text-xs font-semibold px-4 py-3 rounded-2xl shadow-glow-fire animate-pop-in"
         >
           <Trophy size={14} className="text-fire-500 shrink-0" />
           <span>Personal best. {prToast}</span>
@@ -1421,17 +1447,17 @@ function HabitCard({
   const allDone = completion === 1;
 
   return (
-    <div className="bg-white dark:bg-ink-surface rounded-2xl p-4 shadow-sm border border-slate-200 dark:border-transparent">
+    <div className="card p-4">
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
           <div className="text-slate-300 dark:text-slate-700 cursor-grab touch-none"><GripVertical size={14} /></div>
-          <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">{habit.name}</span>
+          <span className="eyebrow">{habit.name}</span>
         </div>
         <div className="flex items-center gap-2">
-          {allDone && <span className="text-green-400 text-xs font-semibold">Done</span>}
+          {allDone && <span className="text-success-400 text-xs font-semibold">Done</span>}
           {showManage && (
             <>
-              <button onClick={onArchive} className="text-slate-400 hover:text-yellow-400 transition-colors text-xs flex items-center gap-1">
+              <button onClick={onArchive} className="text-slate-400 hover:text-fire-400 transition-colors text-xs flex items-center gap-1">
                 <X size={12} /> Archive
               </button>
               <button onClick={onDelete} className="text-slate-400 hover:text-red-400 transition-colors text-xs flex items-center gap-1">
@@ -1449,7 +1475,7 @@ function HabitCard({
           <>
             {hasNumericLabels && (
               <div className="flex items-baseline gap-1 mb-3">
-                <span className="text-3xl font-extrabold text-slate-900 dark:text-white">{total}</span>
+                <span className="tabular text-3xl font-extrabold text-slate-900 dark:text-white">{total}</span>
                 {habit.unit && <span className="text-sm text-slate-400">{habit.unit}</span>}
               </div>
             )}
@@ -1471,7 +1497,7 @@ function HabitCard({
       {habit.type === 'boolean' && (
         <button onClick={onToggleBoolean}
           className={`w-full py-3 rounded-xl font-semibold transition-all active:scale-95 ${entry?.done ? 'bg-cobalt-500 text-white' : 'bg-slate-100 dark:bg-ink-elevated text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-ink-elevated'}`}>
-          {entry?.done ? 'Done ✓' : 'Mark done'}
+          {entry?.done ? 'Done' : 'Mark done'}
         </button>
       )}
 
@@ -1479,7 +1505,7 @@ function HabitCard({
         <div className="space-y-2">
           <div className="flex items-center gap-3">
             <button className="stepper-btn" onClick={() => onSetNumeric(Math.max(0, (entry?.value ?? 0) - 1))}>−</button>
-            <span className="text-slate-900 dark:text-white font-extrabold text-2xl flex-1 text-center">
+            <span className="tabular text-slate-900 dark:text-white font-extrabold text-2xl flex-1 text-center">
               {entry?.value ?? 0}{habit.unit ? ` ${habit.unit}` : ''}
             </span>
             <button className="stepper-btn" onClick={() => onSetNumeric((entry?.value ?? 0) + 1)}>+</button>
@@ -1531,7 +1557,7 @@ function AtomicHabitCard({
 
 
   return (
-    <div className="bg-white dark:bg-ink-surface rounded-2xl overflow-hidden shadow-sm border border-slate-200 dark:border-transparent">
+    <div className="card overflow-hidden">
       {/* Main row — always visible */}
       <div className="flex items-center px-4 py-3.5 gap-3">
         {/* Drag handle */}
@@ -1564,7 +1590,7 @@ function AtomicHabitCard({
         {habit.isMeditation && !isDone && onMeditate && (
           <button
             onClick={onMeditate}
-            className="text-xs px-3 py-1.5 rounded-lg font-semibold flex-shrink-0 bg-violet-600 hover:bg-violet-500 text-white transition-all active:scale-95"
+            className="text-xs px-3 py-1.5 rounded-lg font-semibold flex-shrink-0 bg-cobalt-600 hover:bg-cobalt-500 text-white transition-all active:scale-95"
           >
             Begin →
           </button>
@@ -1575,17 +1601,17 @@ function AtomicHabitCard({
           <button
             onClick={onToggleMicro}
             className={`text-xs px-2.5 py-1 rounded-lg font-semibold flex-shrink-0 transition-all active:scale-95 ${
-              isMicro ? 'bg-yellow-500 text-white' : 'bg-slate-100 dark:bg-ink-elevated text-slate-400 hover:text-slate-600 dark:hover:text-slate-300'
+              isMicro ? 'bg-fire-500 text-white' : 'bg-slate-100 dark:bg-ink-elevated text-slate-400 hover:text-slate-600 dark:hover:text-slate-300'
             }`}
           >
-            {isMicro ? '½ ✓' : 'Micro'}
+            {isMicro ? 'Micro done' : 'Micro'}
           </button>
         )}
 
         {/* Streak */}
         {streak > 0 && (
-          <span className="text-xs font-bold flex-shrink-0 text-orange-400">
-            🔥{streak}d
+          <span className="text-xs font-bold flex-shrink-0 text-fire-400">
+            <Flame size={10} strokeWidth={2.5} className="inline -mt-0.5" /> {streak}d
           </span>
         )}
 
@@ -1608,7 +1634,7 @@ function AtomicHabitCard({
                   done ? 'bg-cobalt-500 text-white' : 'bg-slate-100 dark:bg-ink-elevated text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-ink-elevated'
                 }`}
               >
-                {done ? '✓ ' : ''}{cp.label}
+                {done && <Check size={10} strokeWidth={3} className="inline -mt-0.5 mr-0.5" />}{cp.label}
               </button>
             );
           })}
@@ -1625,17 +1651,17 @@ function AtomicHabitCard({
             <button
               onClick={onToggleMicro}
               className={`w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-all active:scale-[0.98] ${
-                isMicro ? 'bg-yellow-50 dark:bg-yellow-900/30 border border-yellow-300 dark:border-yellow-700/40' : 'bg-slate-100 dark:bg-ink-elevated hover:bg-slate-200 dark:hover:bg-ink-elevated'
+                isMicro ? 'bg-fire-600/10 dark:bg-fire-600/30 border border-fire-600/40 dark:border-fire-600/40' : 'bg-slate-100 dark:bg-ink-elevated hover:bg-slate-200 dark:hover:bg-ink-elevated'
               }`}
             >
               <div className={`w-4 h-4 rounded border-2 flex items-center justify-center flex-shrink-0 transition-all ${
-                isMicro ? 'bg-yellow-500 border-yellow-500' : 'border-slate-300 dark:border-slate-600'
+                isMicro ? 'bg-fire-500 border-fire-500' : 'border-slate-300 dark:border-slate-600'
               }`}>
                 {isMicro && <div className="w-1.5 h-1.5 rounded-sm bg-white" />}
               </div>
               <div>
-                <p className={`text-xs font-semibold ${isMicro ? 'text-yellow-700 dark:text-yellow-400' : 'text-slate-400 dark:text-slate-500'}`}>Two-Minute Rule</p>
-                <p className={`text-sm ${isMicro ? 'text-yellow-800 dark:text-yellow-200' : 'text-slate-700 dark:text-slate-300'}`}>{habit.microHabit}</p>
+                <p className={`text-xs font-semibold ${isMicro ? 'text-fire-700 dark:text-fire-400' : 'text-slate-400 dark:text-slate-500'}`}>Two-Minute Rule</p>
+                <p className={`text-sm ${isMicro ? 'text-fire-700 dark:text-fire-400' : 'text-slate-700 dark:text-slate-300'}`}>{habit.microHabit}</p>
               </div>
             </button>
           )}
@@ -1643,7 +1669,7 @@ function AtomicHabitCard({
           {/* Cue (full format) */}
           {cue && (
             <div className="flex gap-2 items-start">
-              <span className="text-slate-400 text-xs mt-0.5 flex-shrink-0">📍</span>
+              <MapPin size={12} className="text-slate-400 mt-0.5 shrink-0" />
               <p className="text-xs text-slate-500 leading-relaxed italic">
                 "When {cue}, I will {name.toLowerCase()}."
               </p>
@@ -1653,11 +1679,11 @@ function AtomicHabitCard({
           {/* Reward */}
           {habit.reward && (
             <div className={`rounded-xl px-3 py-2.5 transition-all ${
-              isAnyDone ? 'bg-green-50 dark:bg-green-900/20 border border-green-300 dark:border-green-700/30' : 'bg-slate-100 dark:bg-ink-elevated'
+              isAnyDone ? 'bg-success-500/10 dark:bg-success-500/20 border border-success-500/40 dark:border-success-500/30' : 'bg-slate-100 dark:bg-ink-elevated'
             }`}>
               {isAnyDone
-                ? <p className="text-sm text-green-700 dark:text-green-400">🎉 Nice work! Enjoy: <span className="font-semibold">{habit.reward}</span></p>
-                : <p className="text-xs text-slate-500">🎁 Reward: {habit.reward}</p>
+                ? <p className="text-sm text-success-600 dark:text-success-400 flex items-center gap-1.5"><Gift size={13} className="shrink-0" /> Nice work. Enjoy: <span className="font-semibold">{habit.reward}</span></p>
+                : <p className="text-xs text-slate-500 flex items-center gap-1.5"><Gift size={12} className="shrink-0" /> Reward: {habit.reward}</p>
               }
             </div>
           )}
@@ -1665,7 +1691,7 @@ function AtomicHabitCard({
           {/* Identity */}
           {habit.identity && (
             <div className="flex gap-2 items-start">
-              <span className="text-slate-400 text-xs mt-0.5 flex-shrink-0">💪</span>
+              <UserRound size={12} className="text-slate-400 mt-0.5 shrink-0" />
               <p className="text-xs text-slate-500">
                 Reinforces: <span className="text-slate-600 dark:text-slate-400 italic">{habit.identity}</span>
               </p>
@@ -1675,7 +1701,7 @@ function AtomicHabitCard({
           {/* Specific days */}
           {habit.frequency === 'specific_days' && habit.specificDays && habit.specificDays.length > 0 && (
             <div className="flex gap-2 items-center">
-              <span className="text-slate-400 text-xs flex-shrink-0">📅</span>
+              <CalendarDays size={12} className="text-slate-400 shrink-0" />
               <p className="text-xs text-slate-500">
                 {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
                   .filter((_, i) => habit.specificDays!.includes(i))
@@ -1686,10 +1712,10 @@ function AtomicHabitCard({
 
           {/* Next Action */}
           {habit.nextAction && (
-            <div className="flex items-start gap-2 bg-yellow-50 dark:bg-yellow-900/20 rounded-xl px-3 py-2.5">
-              <span className="text-yellow-500 text-xs mt-0.5 flex-shrink-0">⚡</span>
+            <div className="flex items-start gap-2 bg-fire-600/10 dark:bg-fire-600/20 rounded-xl px-3 py-2.5">
+              <Zap size={12} className="text-fire-500 mt-0.5 shrink-0" />
               <div>
-                <p className="text-[10px] font-bold text-yellow-600 dark:text-yellow-400 uppercase tracking-wider">Next Action</p>
+                <p className="text-[10px] font-bold text-fire-600 dark:text-fire-400 uppercase tracking-wider">Next Action</p>
                 <p className="text-xs text-slate-700 dark:text-slate-200 mt-0.5">{habit.nextAction}</p>
               </div>
             </div>
@@ -1697,8 +1723,8 @@ function AtomicHabitCard({
 
           {/* Linked tasks count */}
           {(habit.linkedTaskIds?.length ?? 0) > 0 && (
-            <p className="text-xs text-violet-400 flex items-center gap-1">
-              <span>🔗</span> {habit.linkedTaskIds!.length} linked task{habit.linkedTaskIds!.length !== 1 ? 's' : ''}
+            <p className="text-xs text-cobalt-400 flex items-center gap-1">
+              <Link2 size={11} /> {habit.linkedTaskIds!.length} linked task{habit.linkedTaskIds!.length !== 1 ? 's' : ''}
             </p>
           )}
 
@@ -1708,13 +1734,13 @@ function AtomicHabitCard({
               <Pencil size={12} /> Edit
             </button>
             {onCreateTask && (
-              <button onClick={onCreateTask} className="flex items-center gap-1.5 text-xs text-violet-500 hover:text-violet-400 transition-colors">
+              <button onClick={onCreateTask} className="flex items-center gap-1.5 text-xs text-cobalt-500 hover:text-cobalt-400 transition-colors">
                 <Plus size={12} /> Task
               </button>
             )}
             {showManage && (
               <>
-                <button onClick={onArchive} className="flex items-center gap-1.5 text-xs text-slate-400 hover:text-yellow-400 transition-colors">
+                <button onClick={onArchive} className="flex items-center gap-1.5 text-xs text-slate-400 hover:text-fire-400 transition-colors">
                   <X size={12} /> Archive
                 </button>
                 <button onClick={onDelete} className="flex items-center gap-1.5 text-xs text-slate-400 hover:text-red-400 transition-colors">
@@ -1777,7 +1803,7 @@ function MeditationOverlay({
     >
       {/* Top bar */}
       <div className="absolute top-0 left-0 right-0 flex items-center justify-between px-6 py-5">
-        <span className="text-slate-600 text-sm font-medium">🧘 Meditation</span>
+        <span className="text-slate-500 text-sm font-medium flex items-center gap-1.5"><Wind size={14} /> Meditation</span>
         <button onClick={onClose} className="text-slate-600 hover:text-slate-400 transition-colors p-1">
           <X size={20} />
         </button>
@@ -1787,7 +1813,7 @@ function MeditationOverlay({
         /* ── Setup screen ─────────────────────────────────────────────────── */
         <div className="flex flex-col items-center gap-10 px-6 w-full max-w-xs text-center">
           <div>
-            <div className="text-5xl mb-4">🧘</div>
+            <Wind size={40} className="text-cobalt-400 mx-auto mb-4" strokeWidth={1.5} />
             <h2 className="text-white text-2xl font-bold tracking-tight">Meditation</h2>
             <p className="text-slate-500 text-sm mt-2 leading-relaxed">
               4-1-6 breathing activates the parasympathetic nervous system for calm and stress relief
@@ -1803,7 +1829,7 @@ function MeditationOverlay({
                   onClick={() => setSessionMinutes(m)}
                   className={`w-12 h-12 rounded-2xl text-sm font-bold transition-all ${
                     sessionMinutes === m
-                      ? 'bg-violet-600 text-white shadow-lg shadow-violet-500/30'
+                      ? 'bg-cobalt-600 text-white shadow-lg shadow-cobalt-500/30'
                       : 'bg-[#0d1220] text-slate-500 hover:text-slate-300'
                   }`}
                 >
@@ -1815,7 +1841,7 @@ function MeditationOverlay({
 
           <button
             onClick={() => setStarted(true)}
-            className="w-24 h-24 rounded-full bg-violet-600 hover:bg-violet-500 active:scale-95 text-white font-bold text-lg transition-all shadow-xl shadow-violet-500/40 flex items-center justify-center"
+            className="w-24 h-24 rounded-full bg-cobalt-600 hover:bg-cobalt-500 active:scale-95 text-white font-bold text-lg transition-all shadow-xl shadow-cobalt-500/40 flex items-center justify-center"
           >
             Begin
           </button>
@@ -1840,7 +1866,7 @@ function MeditationOverlay({
           {/* Phase + countdown */}
           <div className="text-center -mt-4">
             <p className={`text-2xl font-light tracking-widest transition-colors duration-500 ${
-              phase === 'hold' ? 'text-violet-300' : 'text-white'
+              phase === 'hold' ? 'text-cobalt-300' : 'text-white'
             }`}>
               {phaseLabel}
             </p>
@@ -1855,7 +1881,7 @@ function MeditationOverlay({
             </div>
             <div className="w-full h-1 bg-[#0d1220] rounded-full overflow-hidden">
               <div
-                className="h-full bg-violet-500/50 rounded-full transition-all duration-1000"
+                className="h-full bg-cobalt-500/50 rounded-full transition-all duration-1000"
                 style={{ width: `${Math.min(100, (elapsed / totalSeconds) * 100)}%` }}
               />
             </div>
@@ -1925,9 +1951,9 @@ function HabitRewardCard({
 
   if (editing) {
     return (
-      <div className="bg-white dark:bg-ink-surface rounded-2xl p-4 space-y-3 shadow-sm border border-slate-200 dark:border-transparent">
+      <div className="card p-4 space-y-3">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Reward Goal</span>
+          <span className="eyebrow">Reward Goal</span>
           {reward && (
             <button onClick={() => setEditing(false)} className="text-slate-400 text-xs hover:text-slate-600 dark:hover:text-slate-300 transition-colors">
               Cancel
@@ -1940,7 +1966,7 @@ function HabitRewardCard({
             value={goalName}
             onChange={e => setGoalName(e.target.value)}
             placeholder="e.g. New jumper"
-            className="w-full bg-slate-100 dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-cobalt-500 placeholder:text-slate-400 dark:placeholder:text-slate-600"
+            className="input"
           />
         </div>
         <div className="grid grid-cols-2 gap-3">
@@ -1950,13 +1976,13 @@ function HabitRewardCard({
               <input
                 value={currency}
                 onChange={e => setCurrency(e.target.value.slice(-1) || '£')}
-                className="w-8 bg-slate-100 dark:bg-ink-elevated text-slate-900 dark:text-white rounded-lg px-1.5 py-2 text-sm text-center focus:outline-none focus:ring-1 focus:ring-cobalt-500"
+                className="input w-8 px-1.5 text-center"
               />
               <input
                 type="number" min={1} value={budgetStr}
                 onChange={e => setBudgetStr(e.target.value)}
                 onBlur={e => setBudgetStr(String(Math.max(1, parseFloat(e.target.value) || 1)))}
-                className="flex-1 bg-slate-100 dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-cobalt-500"
+                className="input flex-1"
               />
             </div>
           </div>
@@ -1966,14 +1992,14 @@ function HabitRewardCard({
               type="number" min={0.01} step={0.5} value={earnStr}
               onChange={e => setEarnStr(e.target.value)}
               onBlur={e => setEarnStr(String(Math.max(0.01, parseFloat(e.target.value) || 0.01)))}
-              className="w-full bg-slate-100 dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-cobalt-500"
+              className="input"
             />
           </div>
         </div>
         <button
           onClick={handleSave}
           disabled={!goalName.trim()}
-          className="w-full py-3 bg-cobalt-500 hover:bg-cobalt-600 disabled:opacity-50 text-white font-bold rounded-xl transition-colors text-sm"
+          className="btn-primary w-full py-3 disabled:opacity-50 text-sm"
         >
           Save Goal
         </button>
@@ -1985,24 +2011,24 @@ function HabitRewardCard({
   const isComplete = (reward?.balance ?? 0) >= (reward?.budget ?? Infinity);
 
   return (
-    <div className="bg-white dark:bg-ink-surface rounded-2xl p-4 shadow-sm border border-slate-200 dark:border-transparent">
+    <div className="card p-4">
       <div className="flex items-center justify-between mb-3">
-        <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Reward</span>
+        <span className="eyebrow">Reward</span>
         <button onClick={() => { setGoalName(reward?.goalName ?? ''); setBudgetStr(String(reward?.budget ?? 50)); setEarnStr(String(reward?.earnPerCompletion ?? 1)); setCurrency(reward?.currency ?? '£'); setEditing(true); }} className="text-slate-400 text-xs hover:text-slate-600 dark:hover:text-slate-300 transition-colors">
           Edit
         </button>
       </div>
       <div className="flex items-center justify-between mb-2">
-        <span className={`text-sm font-bold ${isComplete ? 'text-green-400' : 'text-slate-900 dark:text-white'}`}>
-          {isComplete ? '🎉 ' : '🎁 '}{reward?.goalName}
+        <span className={`text-sm font-bold ${isComplete ? 'text-success-400' : 'text-slate-900 dark:text-white'}`}>
+          <Gift size={14} className="inline -mt-0.5 mr-1" />{reward?.goalName}
         </span>
-        <span className={`text-sm font-extrabold tabular-nums ${isComplete ? 'text-green-400' : 'text-cobalt-500'}`}>
+        <span className={`text-sm font-extrabold tabular-nums ${isComplete ? 'text-success-400' : 'text-cobalt-500'}`}>
           {reward?.currency}{(reward?.balance ?? 0).toFixed(2)} / {reward?.currency}{reward?.budget}
         </span>
       </div>
       <div className="h-2.5 bg-slate-100 dark:bg-ink-elevated rounded-full overflow-hidden">
         <div
-          className={`h-full rounded-full transition-all duration-500 ${isComplete ? 'bg-green-500' : 'bg-cobalt-500'}`}
+          className={`h-full rounded-full transition-all duration-500 ${isComplete ? 'bg-success-500' : 'bg-cobalt-500'}`}
           style={{ width: `${pct}%` }}
         />
       </div>
@@ -2011,8 +2037,8 @@ function HabitRewardCard({
         <span className="text-xs text-slate-400">{reward?.currency}{reward?.earnPerCompletion}/completion</span>
       </div>
       {isComplete && (
-        <div className="mt-3 py-2.5 px-3 bg-green-50 dark:bg-green-900/20 border border-green-300 dark:border-green-700/30 rounded-xl text-center">
-          <p className="text-sm font-semibold text-green-600 dark:text-green-400">Goal reached! Treat yourself 🎉</p>
+        <div className="mt-3 py-2.5 px-3 bg-success-500/10 dark:bg-success-500/20 border border-success-500/40 dark:border-success-500/30 rounded-xl text-center">
+          <p className="text-sm font-semibold text-success-600 dark:text-success-400">Goal reached. Treat yourself.</p>
         </div>
       )}
     </div>
@@ -2091,7 +2117,7 @@ function HabitModal({
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
-          <h2 className="text-slate-900 dark:text-white font-extrabold text-xl">{isEdit ? 'Edit Habit' : 'New Habit'}</h2>
+          <h2 className="tabular text-slate-900 dark:text-white font-extrabold text-xl">{isEdit ? 'Edit Habit' : 'New Habit'}</h2>
           <button onClick={onClose} className="text-cobalt-500 font-semibold">Cancel</button>
         </div>
 
@@ -2101,12 +2127,12 @@ function HabitModal({
           value={name}
           onChange={e => setName(e.target.value)}
           placeholder="e.g. Run 10km, Morning meditation…"
-          className="w-full bg-white dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-1 focus:ring-cobalt-500 placeholder:text-slate-400 dark:placeholder:text-slate-600 border border-slate-200 dark:border-transparent"
+          className="input"
         />
 
         {/* Frequency */}
         <div>
-          <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">How often?</div>
+          <div className="section-label">How often?</div>
           <div className="grid grid-cols-2 gap-2">
             {(['daily', 'specific_days'] as HabitFrequency[]).map(f => (
               <button key={f} onClick={() => setFrequency(f)}
@@ -2129,7 +2155,7 @@ function HabitModal({
 
         {/* Time of day (optional) */}
         <div>
-          <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Time of day (optional)</div>
+          <div className="section-label">Time of day (optional)</div>
           <div className="grid grid-cols-3 gap-2">
             {([undefined, 'am', 'pm'] as const).map(t => (
               <button key={t ?? 'none'} onClick={() => setTimeOfDay(t)}
@@ -2142,7 +2168,7 @@ function HabitModal({
 
         {/* Touchpoints (optional daily checkpoints) */}
         <div>
-          <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Touchpoints (optional)</div>
+          <div className="section-label">Touchpoints (optional)</div>
           <p className="text-xs text-slate-400 mb-2">Break the habit into smaller check-ins throughout the day, e.g. Breakfast, Lunch, Dinner.</p>
           {checkpoints.length > 0 && (
             <div className="flex flex-wrap gap-2 mb-2">
@@ -2167,7 +2193,7 @@ function HabitModal({
                 }
               }}
               placeholder="e.g. Breakfast, Lunch…"
-              className="flex-1 bg-white dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-cobalt-500 placeholder:text-slate-400 dark:placeholder:text-slate-600 border border-slate-200 dark:border-transparent"
+              className="input flex-1"
             />
             <button
               onClick={() => {
@@ -2196,12 +2222,12 @@ function HabitModal({
 
             {/* Cue */}
             <div>
-              <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-1.5">
+              <label className="eyebrow block mb-1.5">
                 Cue — Make It Obvious
               </label>
               <input value={cue} onChange={e => setCue(e.target.value)}
                 placeholder="e.g. After I wake up, At 6pm, After coffee"
-                className="w-full bg-slate-100 dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-cobalt-500 placeholder:text-slate-400 dark:placeholder:text-slate-600"
+                className="input"
               />
               {cue && name && (
                 <p className="text-xs text-cobalt-500/70 mt-1.5 italic">
@@ -2212,46 +2238,46 @@ function HabitModal({
 
             {/* Micro version */}
             <div>
-              <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-1.5">
+              <label className="eyebrow block mb-1.5">
                 Micro Version — Two-Minute Rule
               </label>
               <input value={microHabit} onChange={e => setMicroHabit(e.target.value)}
                 placeholder="e.g. Put on running shoes, Do 5 pushups"
-                className="w-full bg-slate-100 dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-cobalt-500 placeholder:text-slate-400 dark:placeholder:text-slate-600"
+                className="input"
               />
               <p className="text-slate-400 text-xs mt-1">The bare minimum when you can't do the full habit</p>
             </div>
 
             {/* Reward */}
             <div>
-              <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-1.5">
+              <label className="eyebrow block mb-1.5">
                 Reward — Make It Satisfying
               </label>
               <input value={reward} onChange={e => setReward(e.target.value)}
                 placeholder="e.g. Protein cookie, 10 min YouTube"
-                className="w-full bg-slate-100 dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-cobalt-500 placeholder:text-slate-400 dark:placeholder:text-slate-600"
+                className="input"
               />
             </div>
 
             {/* Identity */}
             <div>
-              <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-1.5">
+              <label className="eyebrow block mb-1.5">
                 Identity
               </label>
               <input value={identity} onChange={e => setIdentity(e.target.value)}
                 placeholder="e.g. I am a disciplined runner"
-                className="w-full bg-slate-100 dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-cobalt-500 placeholder:text-slate-400 dark:placeholder:text-slate-600"
+                className="input"
               />
             </div>
 
             {/* Next Action */}
             <div>
-              <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-1.5">
+              <label className="eyebrow block mb-1.5">
                 Next Action
               </label>
               <input value={nextAction} onChange={e => setNextAction(e.target.value)}
                 placeholder="e.g. Put book on pillow, Lay out running clothes"
-                className="w-full bg-slate-100 dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-cobalt-500 placeholder:text-slate-400 dark:placeholder:text-slate-600"
+                className="input"
               />
               <p className="text-slate-400 text-xs mt-1">A concrete prep step to make the habit easier to start</p>
             </div>
@@ -2274,7 +2300,7 @@ function HabitModal({
         <button
           onClick={handleSave}
           disabled={!name.trim()}
-          className="w-full py-3.5 bg-cobalt-500 hover:bg-cobalt-600 disabled:opacity-40 text-white font-bold rounded-xl transition-colors"
+          className="btn-primary w-full py-3.5"
         >
           {isEdit ? 'Save Changes' : 'Add Habit'}
         </button>
@@ -2332,17 +2358,17 @@ function CreateTaskFromHabitModal({
         </div>
 
         <div>
-          <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-1.5">Task Title</label>
+          <label className="eyebrow block mb-1.5">Task Title</label>
           <input
             value={title}
             onChange={e => setTitle(e.target.value)}
             autoFocus
-            className="w-full bg-slate-100 dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-cobalt-500"
+            className="input"
           />
         </div>
 
         <div>
-          <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-2">Repeat</label>
+          <label className="eyebrow block mb-2">Repeat</label>
           <div className="flex gap-2 flex-wrap">
             {(['none', 'daily', 'weekly', 'monthly'] as const).map(t => (
               <button
@@ -2382,7 +2408,7 @@ function CreateTaskFromHabitModal({
         <button
           onClick={handleSubmit}
           disabled={!title.trim()}
-          className="w-full py-3.5 bg-cobalt-500 hover:bg-cobalt-600 disabled:opacity-40 text-white font-bold rounded-xl transition-colors"
+          className="btn-primary w-full py-3.5"
         >
           Add Task
         </button>

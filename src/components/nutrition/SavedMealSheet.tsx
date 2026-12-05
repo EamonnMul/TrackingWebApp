@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Plus, Trash2, UtensilsCrossed, ChevronRight, X } from 'lucide-react';
-import { BottomSheet, NumberInput, EmptyState } from '../ui';
+import { BottomSheet, NumberInput, EmptyState, ConfirmDeleteButton } from '../ui';
 import {
   getSavedMeals, saveSavedMeal, deleteSavedMeal, bumpSavedMealUsage, logManyFoods, genId,
 } from '../../utils/nutrition';
@@ -74,16 +74,10 @@ export default function SavedMealSheet({
                   <ChevronRight size={15} className="text-slate-300 dark:text-slate-600 shrink-0" />
                 </button>
                 <div className="flex border-t border-slate-100 dark:border-line">
-                  <button
-                    onClick={async () => {
-                      if (!confirm(`Delete "${m.name}"?`)) return;
-                      await deleteSavedMeal(m.id);
-                      reload();
-                    }}
-                    className="px-4 py-2 text-xs font-semibold text-slate-400 hover:text-red-400 flex items-center gap-1.5 transition-colors"
-                  >
-                    <Trash2 size={12} /> Delete
-                  </button>
+                  <ConfirmDeleteButton
+                    className="m-2"
+                    onConfirm={async () => { await deleteSavedMeal(m.id); reload(); }}
+                  />
                 </div>
               </div>
             );

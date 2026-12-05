@@ -38,11 +38,12 @@ import {
   DayWorkout, WorkoutSet, RunEntry, GratitudeEntry, Exercise, Habit, HabitEntry,
   WeightEntry, WeightGoal, WeightUnit,
 } from '../types';
-import { ChevronDown, Trash2, Plus, ImagePlus, X, Pencil, Link2, Link2Off } from 'lucide-react';
+import { Trophy, TrendingUp, CalendarDays, ChevronDown, Trash2, Plus, ImagePlus, X, Pencil, Link2, Link2Off, Gift, UserRound } from 'lucide-react';
 import { SortableTabBar, TabDef } from '../components/SortableTabBar';
+import { estimated1RM } from '../utils/records';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { getStravaStatus, startStravaOAuth, disconnectStrava, StravaStatus } from '../utils/strava';
-import { ScreenLoader } from '../components/ui';
+import { ScreenLoader, Sparkline, StatTile } from '../components/ui';
 
 const DEFAULT_EXERCISE: Exercise = {
   id: DEFAULT_EXERCISE_ID,
@@ -503,7 +504,7 @@ export default function ProgressScreen() {
             <select
               value={selectedExerciseId}
               onChange={e => setSelectedExerciseId(e.target.value)}
-              className="w-full bg-white dark:bg-ink-surface text-slate-900 dark:text-white border border-slate-200 dark:border-transparent rounded-2xl px-4 py-3 text-sm font-semibold appearance-none shadow-sm focus:outline-none focus:ring-2 focus:ring-cobalt-500"
+              className="card w-full text-slate-900 dark:text-white px-4 py-3 text-sm font-semibold appearance-none focus:outline-none focus:ring-2 focus:ring-cobalt-500"
             >
               <option value={ALL_EXERCISES_ID}>All Exercises</option>
               {exercises.map(ex => (
@@ -516,16 +517,34 @@ export default function ProgressScreen() {
           </div>
 
 
+          {/* Hero: where this lift stands */}
+          {!isAllView && activeWorkouts.length > 0 && (() => {
+            const ordered = [...activeWorkouts].sort((a, b) => a.date.localeCompare(b.date));
+            const allSets = ordered.flatMap(w => w.sets);
+            const bestW = Math.max(0, ...allSets.map(x => x.weight));
+            const bestE = Math.max(0, ...allSets.map(x => estimated1RM(x.weight, x.reps)));
+            const tops = ordered.slice(-12).map(w => Math.max(0, ...w.sets.map(x => x.weight)));
+            return (
+              <div className="flex gap-2">
+                <StatTile icon={Trophy} label="Best set" value={String(bestW)} unit="kg" />
+                <StatTile icon={TrendingUp} label="Best e1RM" value={bestE ? String(Math.round(bestE)) : '—'} unit={bestE ? 'kg' : undefined}>
+                  {tops.length >= 2 && <div className="mt-1.5"><Sparkline values={tops} positiveIsGood /></div>}
+                </StatTile>
+                <StatTile icon={CalendarDays} label="Sessions" value={String(ordered.length)} />
+              </div>
+            );
+          })()}
+
           {!isAllView && activeWorkouts.length > 0 && (
-            <div className="bg-white dark:bg-ink-surface rounded-2xl p-4 flex items-center justify-between shadow-sm border border-slate-200 dark:border-transparent">
+            <div className="card p-4 flex items-center justify-between">
               <span className="text-slate-500 dark:text-slate-400 text-sm">Daily target (today)</span>
               {exerciseTarget === undefined ? (
                 <span className="text-slate-400 text-xs italic">Not set — toggle in Log tab</span>
               ) : (
                 <div className="flex items-center gap-2">
-                  <button onClick={() => adjustTarget(-5)} className="w-8 h-8 rounded-full bg-slate-100 dark:bg-ink-elevated text-slate-700 dark:text-slate-300 text-lg hover:bg-slate-200 dark:hover:bg-ink-elevated transition-colors">−</button>
+                  <button onClick={() => adjustTarget(-5)} className="btn-icon text-lg">−</button>
                   <span className="text-slate-900 dark:text-white font-bold text-sm w-16 text-center">{exerciseTarget} reps</span>
-                  <button onClick={() => adjustTarget(5)} className="w-8 h-8 rounded-full bg-slate-100 dark:bg-ink-elevated text-slate-700 dark:text-slate-300 text-lg hover:bg-slate-200 dark:hover:bg-ink-elevated transition-colors">+</button>
+                  <button onClick={() => adjustTarget(5)} className="btn-icon text-lg">+</button>
                 </div>
               )}
             </div>
@@ -537,9 +556,9 @@ export default function ProgressScreen() {
           )}
 
           {/* Calendar — collapsible */}
-          <div className="bg-white dark:bg-ink-surface rounded-2xl overflow-hidden shadow-sm border border-slate-200 dark:border-transparent">
+          <div className="card overflow-hidden">
             <button onClick={() => setShowCalendar(c => !c)} className="w-full flex items-center justify-between px-4 py-3">
-              <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Calendar</span>
+              <span className="eyebrow">Calendar</span>
               <ChevronDown size={14} className={`text-slate-400 transition-transform duration-200 ${showCalendar ? 'rotate-180' : ''}`} />
             </button>
             {showCalendar && (
@@ -550,13 +569,13 @@ export default function ProgressScreen() {
                     const w = workoutMap[ds];
                     const r = w?.sets.reduce((s, x) => s + x.reps, 0) ?? 0;
                     const dayTarget = isAllView ? undefined : getTargetForDate(targetHistory, ds, dailyTarget);
-                    if (dayTarget !== undefined && r >= dayTarget) return 'bg-green-600 text-white';
+                    if (dayTarget !== undefined && r >= dayTarget) return 'bg-success-600 text-white';
                     if (r > 0) return 'bg-cobalt-500/60 text-cobalt-700 dark:text-cobalt-300';
                     return 'bg-slate-100 dark:bg-ink-elevated text-slate-400 dark:text-slate-600';
                   }}
                   legend={
                     <>
-                      <LegendItem color="bg-green-600" label="Hit target" />
+                      <LegendItem color="bg-success-600" label="Hit target" />
                       <LegendItem color="bg-cobalt-500/60" label="Partial" />
                     </>
                   }
@@ -584,7 +603,7 @@ export default function ProgressScreen() {
       {progressTab === 'running' && (
         <>
           {/* Strava connection */}
-          <div className="bg-white dark:bg-ink-surface rounded-2xl px-4 py-3 shadow-sm border border-slate-200 dark:border-transparent flex items-center gap-3">
+          <div className="card px-4 py-3 flex items-center gap-3">
             <div className="w-8 h-8 rounded-full bg-[#FC4C02]/10 flex items-center justify-center flex-shrink-0">
               <span className="text-[#FC4C02] font-extrabold text-xs">S</span>
             </div>
@@ -594,7 +613,7 @@ export default function ProgressScreen() {
               ) : stravaStatus.connected ? (
                 <>
                   <span className="text-slate-900 dark:text-white text-sm font-semibold truncate block">{stravaStatus.athleteName}</span>
-                  <span className="text-green-500 text-xs">Connected</span>
+                  <span className="text-success-500 text-xs">Connected</span>
                 </>
               ) : (
                 <span className="text-slate-500 dark:text-slate-400 text-sm">Strava not connected</span>
@@ -619,24 +638,24 @@ export default function ProgressScreen() {
           </div>
 
           {/* Calendar — collapsible */}
-          <div className="bg-white dark:bg-ink-surface rounded-2xl overflow-hidden shadow-sm border border-slate-200 dark:border-transparent">
+          <div className="card overflow-hidden">
             <button onClick={() => setShowCalendar(c => !c)} className="w-full flex items-center justify-between px-4 py-3">
-              <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Calendar</span>
+              <span className="eyebrow">Calendar</span>
               <ChevronDown size={14} className={`text-slate-400 transition-transform duration-200 ${showCalendar ? 'rotate-180' : ''}`} />
             </button>
             {showCalendar && (
               <div className="px-2 pb-3">
                 <BaseCalendar
                   onDayPress={setSelectedDate}
-                  cellStyle={ds => runs.some(r => r.date === ds) ? 'bg-orange-500 text-white' : 'bg-slate-100 dark:bg-ink-elevated text-slate-400 dark:text-slate-600'}
-                  legend={<LegendItem color="bg-orange-500" label="Run logged" />}
+                  cellStyle={ds => runs.some(r => r.date === ds) ? 'bg-fire-500 text-white' : 'bg-slate-100 dark:bg-ink-elevated text-slate-400 dark:text-slate-600'}
+                  legend={<LegendItem color="bg-fire-500" label="Run logged" />}
                 />
               </div>
             )}
           </div>
 
           {/* Range selector */}
-          <div className="flex bg-white dark:bg-ink-surface rounded-2xl p-1 gap-1 shadow-sm border border-slate-200 dark:border-transparent">
+          <div className="card flex p-1 gap-1">
             {(['week', 'month', 'year', 'all'] as const).map(r => (
               <button key={r} onClick={() => setRunRange(r)}
                 className={`flex-1 py-2 rounded-xl text-[10px] font-semibold capitalize transition-colors ${
@@ -660,14 +679,14 @@ export default function ProgressScreen() {
                   <StatCard label="Avg / run" value={rangeRuns.length > 0 ? `${(rangeKm / rangeRuns.length).toFixed(1)} km` : '—'} />
                 </div>
                 {rangeRuns.length > 0 ? (
-                  <div className="bg-white dark:bg-ink-surface rounded-2xl overflow-hidden shadow-sm border border-slate-200 dark:border-transparent">
+                  <div className="card overflow-hidden">
                     <div className="px-4 pt-3 pb-2 border-b border-slate-100 dark:border-line">
-                      <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Runs — {rangeRuns.length} logged, {rangeDays} days</span>
+                      <span className="eyebrow">Runs — {rangeRuns.length} logged, {rangeDays} days</span>
                     </div>
                     {[...rangeRuns].sort((a, b) => b.date.localeCompare(a.date)).map(r => (
                       <div key={r.id} className="flex items-center px-4 py-3 border-b border-slate-100 dark:border-line last:border-0">
                         <span className="text-slate-500 dark:text-slate-400 text-sm flex-1">{formatDate(r.date)}</span>
-                        <span className="text-orange-500 font-bold text-sm mr-3">{r.distanceKm} km</span>
+                        <span className="text-fire-500 font-bold text-sm mr-3">{r.distanceKm} km</span>
                         <button onClick={() => navigate(`/?date=${r.date}`)} className="text-slate-300 dark:text-slate-700 hover:text-cobalt-500 transition-colors" title="Edit this day">
                           <Pencil size={12} />
                         </button>
@@ -691,7 +710,7 @@ export default function ProgressScreen() {
           {allHabits.length > 1 && (
             <div className="relative">
               <button onClick={() => setShowHabitDropdown(d => !d)}
-                className="w-full flex items-center justify-between bg-white dark:bg-ink-surface hover:bg-slate-50 dark:hover:bg-ink-elevated rounded-2xl px-4 py-3 transition-colors shadow-sm border border-slate-200 dark:border-transparent">
+                className="card w-full flex items-center justify-between hover:bg-slate-50 dark:hover:bg-ink-elevated px-4 py-3 transition-colors">
                 <span className="text-slate-900 dark:text-white font-semibold text-sm">{habitDisplayName(selectedHabit)}</span>
                 <ChevronDown size={16} className={`text-slate-400 transition-transform duration-200 ${showHabitDropdown ? 'rotate-180' : ''}`} />
               </button>
@@ -699,7 +718,7 @@ export default function ProgressScreen() {
                 <div className="mt-1 bg-slate-100 dark:bg-ink-elevated rounded-xl overflow-hidden z-10 relative border border-slate-200 dark:border-transparent">
                   {allHabits.map(h => (
                     <button key={h.id} onClick={() => { setSelectedHabitId(h.id); setShowHabitDropdown(false); }}
-                      className={`w-full flex items-center gap-3 px-4 py-3 text-left text-sm hover:bg-slate-200 dark:hover:bg-ink-elevated transition-colors border-b border-slate-200 dark:border-[#253347] last:border-0 ${h.id === selectedHabitId ? 'text-slate-900 dark:text-white font-semibold' : 'text-slate-500 dark:text-slate-400'}`}>
+                      className={`w-full flex items-center gap-3 px-4 py-3 text-left text-sm hover:bg-slate-200 dark:hover:bg-ink-elevated transition-colors border-b border-slate-200 dark:border-line last:border-0 ${h.id === selectedHabitId ? 'text-slate-900 dark:text-white font-semibold' : 'text-slate-500 dark:text-slate-400'}`}>
                       <div className={`w-3 h-3 rounded-full flex-shrink-0 ${h.id === selectedHabitId ? 'bg-cobalt-500' : 'bg-slate-300 dark:bg-slate-700'}`} />
                       {habitDisplayName(h)}
                     </button>
@@ -712,9 +731,9 @@ export default function ProgressScreen() {
           {selectedHabit && (
             <>
               {/* Calendar — collapsible */}
-              <div className="bg-white dark:bg-ink-surface rounded-2xl overflow-hidden shadow-sm border border-slate-200 dark:border-transparent">
+              <div className="card overflow-hidden">
                 <button onClick={() => setShowCalendar(c => !c)} className="w-full flex items-center justify-between px-4 py-3">
-                  <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Calendar</span>
+                  <span className="eyebrow">Calendar</span>
                   <ChevronDown size={14} className={`text-slate-400 transition-transform duration-200 ${showCalendar ? 'rotate-180' : ''}`} />
                 </button>
                 {showCalendar && (
@@ -723,14 +742,14 @@ export default function ProgressScreen() {
                       onDayPress={setSelectedDate}
                       cellStyle={ds => {
                         const c = habitCompletion(selectedHabit, habitEntriesMap[ds] ?? null);
-                        if (c === 1) return 'bg-purple-600 text-white';
-                        if (c > 0) return 'bg-purple-500/50 text-purple-900 dark:text-purple-200';
+                        if (c === 1) return 'bg-cobalt-600 text-white';
+                        if (c > 0) return 'bg-cobalt-500/50 text-cobalt-700 dark:text-cobalt-300';
                         return 'bg-slate-100 dark:bg-ink-elevated text-slate-400 dark:text-slate-600';
                       }}
                       legend={
                         <>
-                          <LegendItem color="bg-purple-600" label="Complete" />
-                          <LegendItem color="bg-purple-500/50" label="Partial" />
+                          <LegendItem color="bg-cobalt-600" label="Complete" />
+                          <LegendItem color="bg-cobalt-500/50" label="Partial" />
                         </>
                       }
                     />
@@ -747,9 +766,9 @@ export default function ProgressScreen() {
               </div>
 
               {/* Daily Log */}
-              <div className="bg-white dark:bg-ink-surface rounded-2xl overflow-hidden shadow-sm border border-slate-200 dark:border-transparent">
+              <div className="card overflow-hidden">
                 <div className="px-4 pt-3 pb-2 border-b border-slate-100 dark:border-line">
-                  <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Daily Log — {habitDisplayName(selectedHabit)}</span>
+                  <span className="eyebrow">Daily Log — {habitDisplayName(selectedHabit)}</span>
                 </div>
                 {Object.keys(habitEntriesMap).length === 0 ? (
                   <p className="text-slate-400 text-sm p-4">No entries yet.</p>
@@ -768,17 +787,17 @@ export default function ProgressScreen() {
       {progressTab === 'gratitude' && (
         <>
           {/* Calendar — collapsible */}
-          <div className="bg-white dark:bg-ink-surface rounded-2xl overflow-hidden shadow-sm border border-slate-200 dark:border-transparent">
+          <div className="card overflow-hidden">
             <button onClick={() => setShowCalendar(c => !c)} className="w-full flex items-center justify-between px-4 py-3">
-              <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Calendar</span>
+              <span className="eyebrow">Calendar</span>
               <ChevronDown size={14} className={`text-slate-400 transition-transform duration-200 ${showCalendar ? 'rotate-180' : ''}`} />
             </button>
             {showCalendar && (
               <div className="px-2 pb-3">
                 <BaseCalendar
                   onDayPress={setSelectedDate}
-                  cellStyle={ds => (gratitudeMap[ds]?.length ?? 0) > 0 ? 'bg-amber-500 text-white' : 'bg-slate-100 dark:bg-ink-elevated text-slate-400 dark:text-slate-600'}
-                  legend={<LegendItem color="bg-amber-500" label="Entry written" />}
+                  cellStyle={ds => (gratitudeMap[ds]?.length ?? 0) > 0 ? 'bg-fire-500 text-white' : 'bg-slate-100 dark:bg-ink-elevated text-slate-400 dark:text-slate-600'}
+                  legend={<LegendItem color="bg-fire-500" label="Entry written" />}
                 />
               </div>
             )}
@@ -791,16 +810,16 @@ export default function ProgressScreen() {
           </div>
 
           {/* Add Entry */}
-          <div className="bg-white dark:bg-ink-surface rounded-2xl overflow-hidden shadow-sm border border-slate-200 dark:border-transparent">
+          <div className="card overflow-hidden">
             <button onClick={() => setShowAddGratitude(s => !s)} className="w-full flex items-center justify-between px-4 py-3">
-              <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Add Entry</span>
+              <span className="eyebrow">Add Entry</span>
               <Plus size={14} className="text-slate-400" />
             </button>
             {showAddGratitude && (
               <div className="px-4 pb-4 space-y-2">
                 <input type="date" max={today} value={newGratitudeDate}
                   onChange={e => setNewGratitudeDate(e.target.value)}
-                  className="w-full text-sm bg-slate-100 dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-3 py-2 focus:outline-none focus:ring-1 focus:ring-cobalt-500 border-none"
+                  className="input border-none"
                 />
                 {newGratitudePhotoPreview && (
                   <div className="relative rounded-xl overflow-hidden">
@@ -813,7 +832,7 @@ export default function ProgressScreen() {
                 )}
                 <textarea value={newGratitudeText} onChange={e => setNewGratitudeText(e.target.value)}
                   placeholder="What are you grateful for?" rows={2}
-                  className="w-full bg-slate-100 dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-3 py-2.5 text-sm resize-none focus:outline-none focus:ring-1 focus:ring-cobalt-500 placeholder:text-slate-400 dark:placeholder:text-slate-600"
+                  className="input resize-none"
                 />
                 {gratitudePhotoError && <p className="text-red-400 text-xs">{gratitudePhotoError}</p>}
                 <input ref={progressPhotoInputRef} type="file" accept="image/*" capture="environment" className="hidden"
@@ -834,7 +853,7 @@ export default function ProgressScreen() {
                     {newGratitudePhoto ? 'Change' : 'Photo'}
                   </button>
                   <button onClick={handleAddGratitudeEntry}
-                    className="flex-1 py-2.5 bg-cobalt-500 hover:bg-cobalt-600 active:scale-[0.98] text-white font-semibold rounded-xl text-sm transition-all">
+                    className="btn-primary flex-1 py-2.5 font-semibold text-sm">
                     Save
                   </button>
                 </div>
@@ -847,7 +866,7 @@ export default function ProgressScreen() {
             {Object.entries(gratitudeMap)
               .sort(([a], [b]) => b.localeCompare(a))
               .map(([date, entries]) => (
-                <div key={date} className="bg-white dark:bg-ink-surface rounded-2xl overflow-hidden shadow-sm border border-slate-200 dark:border-transparent">
+                <div key={date} className="card overflow-hidden">
                   <div className="px-4 pt-4 pb-2 flex items-center gap-2">
                     <span className="text-xs font-semibold text-slate-400 flex-1">{formatDate(date)}</span>
                     <button onClick={() => navigate(`/?date=${date}`)} className="text-slate-300 dark:text-slate-700 hover:text-cobalt-500 transition-colors mr-2" title="Edit this day">
@@ -966,7 +985,7 @@ function LiftingChart({ workouts }: { workouts: DayWorkout[] }) {
 
   if (sorted.length < 2) {
     return (
-      <div className="bg-white dark:bg-ink-surface rounded-2xl p-4 shadow-sm border border-slate-200 dark:border-transparent">
+      <div className="card p-4">
         <ChartControls range={range} onRange={setRange} metric={metric} onMetric={setMetric} />
         <p className="text-xs text-slate-400 text-center py-6">Not enough sessions in this range.</p>
       </div>
@@ -986,7 +1005,9 @@ function LiftingChart({ workouts }: { workouts: DayWorkout[] }) {
 
   const delta = values[values.length - 1] - values[0];
   const isUp  = delta >= 0;
-  const color = isUp ? '#3b82f6' : '#f87171';
+  // Down isn't failure (lighter can be the goal), so it stays neutral, not red.
+  const lineClass = isUp ? 'stroke-cobalt-500' : 'stroke-slate-400';
+  const dotClass = isUp ? 'fill-cobalt-500' : 'fill-slate-400';
 
   function toX(i: number) { return PAD.left + (i / (sorted.length - 1)) * plotW; }
   function toY(v: number) { return PAD.top + plotH - ((v - minY) / yRange) * plotH; }
@@ -1008,11 +1029,11 @@ function LiftingChart({ workouts }: { workouts: DayWorkout[] }) {
     : `${isUp ? '+' : ''}${delta} ${metric}`;
 
   return (
-    <div className="bg-white dark:bg-ink-surface rounded-2xl p-4 shadow-sm border border-slate-200 dark:border-transparent">
+    <div className="card p-4">
       <ChartControls range={range} onRange={setRange} metric={metric} onMetric={setMetric} />
 
       <div className="flex items-baseline gap-2 mt-1 mb-2">
-        <span className={`text-sm font-bold ${isUp ? 'text-cobalt-400' : 'text-red-400'}`}>
+        <span className={`text-sm font-bold tabular ${isUp ? 'text-cobalt-400' : 'text-slate-500 dark:text-slate-400'}`}>
           {isUp ? '↑' : '↓'} {deltaStr}
         </span>
         <span className="text-xs text-slate-400">vs first session</span>
@@ -1023,24 +1044,24 @@ function LiftingChart({ workouts }: { workouts: DayWorkout[] }) {
         {yTicks.map(({ val, y }, i) => (
           <g key={i}>
             <line x1={PAD.left} x2={W - PAD.right} y1={y} y2={y}
-              stroke="#334155" strokeWidth="0.5" strokeDasharray="3 3" opacity="0.5" />
-            <text x={PAD.left - 4} y={y + 3.5} textAnchor="end" fontSize="8.5" fill="#64748b">
+              strokeWidth="0.5" strokeDasharray="3 3" className="stroke-slate-200 dark:stroke-line" />
+            <text x={PAD.left - 4} y={y + 3.5} textAnchor="end" fontSize="8.5" className="fill-slate-400 dark:fill-slate-500 tabular">
               {fmtY(val)}
             </text>
           </g>
         ))}
         {/* Line */}
-        <path d={linePath} fill="none" stroke={color} strokeWidth="2.5"
-          strokeLinejoin="round" strokeLinecap="round" />
+        <path d={linePath} fill="none" strokeWidth="2.5"
+          strokeLinejoin="round" strokeLinecap="round" className={lineClass} />
         {/* Dots */}
         {pts.map(([x, y], i) => (
-          <circle key={i} cx={x} cy={y} r={3} fill={color} stroke="#111827" strokeWidth="1.5" />
+          <circle key={i} cx={x} cy={y} r={3} strokeWidth="1.5" className={`${dotClass} stroke-white dark:stroke-ink-surface`} />
         ))}
         {/* X labels: first and last */}
-        <text x={toX(0)} y={H - 4} textAnchor="start" fontSize="9" fill="#64748b">
+        <text x={toX(0)} y={H - 4} textAnchor="start" fontSize="9" className="fill-slate-400 dark:fill-slate-500">
           {sorted[0].date.slice(5)}
         </text>
-        <text x={toX(sorted.length - 1)} y={H - 4} textAnchor="end" fontSize="9" fill="#64748b">
+        <text x={toX(sorted.length - 1)} y={H - 4} textAnchor="end" fontSize="9" className="fill-slate-400 dark:fill-slate-500">
           {sorted[sorted.length - 1].date.slice(5)}
         </text>
       </svg>
@@ -1110,9 +1131,9 @@ function ExpandableLiftingLog({ workouts, exerciseTarget, exerciseName, targetHi
   }
 
   return (
-    <div className="bg-white dark:bg-ink-surface rounded-2xl overflow-hidden shadow-sm border border-slate-200 dark:border-transparent">
+    <div className="card overflow-hidden">
       <div className="px-4 pt-3 pb-2 border-b border-slate-100 dark:border-line flex items-center justify-between">
-        <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Recent Days — {exerciseName}</span>
+        <span className="eyebrow">Recent Days — {exerciseName}</span>
         <button onClick={exportCSV} className="text-xs text-slate-400 hover:text-cobalt-400 transition-colors font-medium">
           Export CSV ↓
         </button>
@@ -1146,7 +1167,7 @@ function ExpandableLiftingLog({ workouts, exerciseTarget, exerciseName, targetHi
                   <span className="text-slate-400 text-xs block">est. 1RM</span>
                 </span>
               )}
-              <span className={`text-sm font-semibold mr-3 flex-shrink-0 ${dayTarget !== undefined && reps >= dayTarget ? 'text-green-500' : 'text-slate-400'}`}>
+              <span className={`text-sm font-semibold mr-3 flex-shrink-0 ${dayTarget !== undefined && reps >= dayTarget ? 'text-success-500' : 'text-slate-400'}`}>
                 {reps} reps
               </span>
               <ChevronDown size={14} className={`text-slate-400 transition-transform duration-200 flex-shrink-0 ${isExpanded ? 'rotate-180' : ''}`} />
@@ -1188,9 +1209,9 @@ function ExpandableLiftingLog({ workouts, exerciseTarget, exerciseName, targetHi
                         )}
                       </div>
                     ) : (
-                      <div key={g.gid} className="rounded-xl overflow-hidden border-l-2 border-violet-400 dark:border-violet-600">
-                        <div className="bg-violet-50 dark:bg-violet-900/20 px-3 py-1">
-                          <span className="text-xs font-bold text-violet-500 uppercase tracking-wider">Superset</span>
+                      <div key={g.gid} className="rounded-xl overflow-hidden border-l-2 border-cobalt-400 dark:border-cobalt-600">
+                        <div className="bg-cobalt-500/10 dark:bg-cobalt-500/20 px-3 py-1">
+                          <span className="text-xs font-bold text-cobalt-500 uppercase tracking-wider">Superset</span>
                         </div>
                         {g.items.map(({ set: s, n: sn }) => (
                           <div key={s.id} className="flex items-center bg-slate-100 dark:bg-ink-elevated px-3 py-2 gap-2 mt-px">
@@ -1251,8 +1272,8 @@ function WeightTab({
   return (
     <div className="space-y-4">
       {/* Unit Selector */}
-      <div className="bg-white dark:bg-ink-surface rounded-2xl p-4 shadow-sm border border-slate-200 dark:border-transparent">
-        <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-3">Unit</span>
+      <div className="card p-4">
+        <span className="eyebrow block mb-3">Unit</span>
         <div className="grid grid-cols-3 gap-2">
           {(['kg', 'lbs', 'stone'] as WeightUnit[]).map(u => (
             <button key={u} onClick={() => onUnitChange(u)}
@@ -1265,22 +1286,22 @@ function WeightTab({
 
       {/* Goal Card */}
       {weightGoal ? (
-        <div className="bg-white dark:bg-ink-surface rounded-2xl p-4 space-y-3 shadow-sm border border-slate-200 dark:border-transparent">
+        <div className="card p-4 space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Goal</span>
+            <span className="eyebrow">Goal</span>
             <button onClick={onRequestGoalForm} className="text-cobalt-500 text-xs font-semibold hover:text-cobalt-400">Edit</button>
           </div>
           <div className="grid grid-cols-3 gap-3 text-center">
             <div>
-              <div className="text-2xl font-extrabold text-slate-900 dark:text-white">{latestEntry ? kgToUnit(latestEntry.kg, unit) : '—'}</div>
+              <div className="tabular text-2xl font-extrabold text-slate-900 dark:text-white">{latestEntry ? kgToUnit(latestEntry.kg, unit) : '—'}</div>
               <div className="text-xs text-slate-400 mt-0.5">Current {unit}</div>
             </div>
             <div>
-              <div className="text-2xl font-extrabold text-slate-900 dark:text-white">{kgToUnit(weightGoal.targetKg, unit)}</div>
+              <div className="tabular text-2xl font-extrabold text-slate-900 dark:text-white">{kgToUnit(weightGoal.targetKg, unit)}</div>
               <div className="text-xs text-slate-400 mt-0.5">Target {unit}</div>
             </div>
             <div>
-              <div className="text-2xl font-extrabold text-slate-900 dark:text-white">{progressInfo?.daysLeft ?? '—'}</div>
+              <div className="tabular text-2xl font-extrabold text-slate-900 dark:text-white">{progressInfo?.daysLeft ?? '—'}</div>
               <div className="text-xs text-slate-400 mt-0.5">Days left</div>
             </div>
           </div>
@@ -1292,12 +1313,12 @@ function WeightTab({
               </div>
               <div className="h-2 bg-slate-100 dark:bg-ink-elevated rounded-full overflow-hidden">
                 <div
-                  className={`h-full rounded-full transition-all duration-500 ${progressInfo.onTrack ? 'bg-green-500' : 'bg-orange-500'}`}
+                  className={`h-full rounded-full transition-all duration-500 ${progressInfo.onTrack ? 'bg-success-500' : 'bg-fire-500'}`}
                   style={{ width: `${Math.max(0, Math.min(100, Math.abs(progressInfo.pct)))}%` }}
                 />
               </div>
               <div className="flex justify-between text-xs">
-                <span className={progressInfo.onTrack ? 'text-green-500 font-semibold' : 'text-orange-500 font-semibold'}>
+                <span className={progressInfo.onTrack ? 'text-success-500 font-semibold' : 'text-fire-500 font-semibold'}>
                   {progressInfo.onTrack ? 'On track' : 'Behind pace'}
                 </span>
                 <span className="text-slate-400">{Math.abs(progressInfo.pct)}% complete</span>
@@ -1306,10 +1327,10 @@ function WeightTab({
           )}
         </div>
       ) : (
-        <div className="bg-white dark:bg-ink-surface rounded-2xl p-4 text-center shadow-sm border border-slate-200 dark:border-transparent">
+        <div className="card p-4 text-center">
           <p className="text-slate-400 text-sm mb-3">No weight goal set.</p>
           <button onClick={onRequestGoalForm}
-            className="w-full py-2.5 bg-cobalt-500 hover:bg-cobalt-600 text-white font-semibold rounded-xl text-sm transition-colors">
+            className="btn-primary w-full py-2.5 font-semibold text-sm">
             Set Goal
           </button>
         </div>
@@ -1322,9 +1343,9 @@ function WeightTab({
 
       {/* History */}
       {weightEntries.length > 0 && (
-        <div className="bg-white dark:bg-ink-surface rounded-2xl overflow-hidden shadow-sm border border-slate-200 dark:border-transparent">
+        <div className="card overflow-hidden">
           <div className="px-4 pt-3 pb-2 border-b border-slate-100 dark:border-line">
-            <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">History</span>
+            <span className="eyebrow">History</span>
           </div>
           {[...weightEntries].reverse().map((entry, i, arr) => {
             const prev = arr[i + 1];
@@ -1334,7 +1355,7 @@ function WeightTab({
               <div key={entry.date} className="flex items-center px-4 py-3 border-b border-slate-100 dark:border-line last:border-0">
                 <span className="text-slate-500 dark:text-slate-400 text-sm flex-1">{formatDate(entry.date)}</span>
                 {deltaDisplay !== null && (
-                  <span className={`text-xs font-semibold mr-3 ${deltaDisplay < 0 ? 'text-green-500' : deltaDisplay > 0 ? 'text-red-400' : 'text-slate-400'}`}>
+                  <span className={`text-xs font-semibold mr-3 ${deltaDisplay < 0 ? 'text-success-500' : deltaDisplay > 0 ? 'text-red-400' : 'text-slate-400'}`}>
                     {deltaDisplay > 0 ? `+${+(deltaDisplay).toFixed(1)}` : +(deltaDisplay).toFixed(1)}
                   </span>
                 )}
@@ -1405,34 +1426,34 @@ function WeightChart({ entries, goalKg, unit, today }: {
   }
 
   return (
-    <div className="bg-white dark:bg-ink-surface rounded-2xl p-4 shadow-sm border border-slate-200 dark:border-transparent">
-      <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-3">Weight Over Time</span>
+    <div className="card p-4">
+      <span className="eyebrow block mb-3">Weight Over Time</span>
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ height: 140 }}>
         {yLabels.map((val, i) => (
           <line key={i} x1={PAD.left} x2={W - PAD.right} y1={toY(val)} y2={toY(val)}
-            stroke="#e2e8f0" strokeWidth="1" className="dark:[stroke:#1E2D45]" />
+            strokeWidth="1" className="stroke-slate-200 dark:stroke-line" />
         ))}
         {goalDisplay !== undefined && (
           <line x1={PAD.left} x2={W - PAD.right} y1={toY(goalDisplay)} y2={toY(goalDisplay)}
-            stroke="#22c55e" strokeWidth="1.5" strokeDasharray="4 3" opacity="0.6" />
+            strokeWidth="1.5" strokeDasharray="4 3" opacity="0.7" className="stroke-success-500" />
         )}
-        <path d={linePath} fill="none" stroke="#3b82f6" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+        <path d={linePath} fill="none" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" className="stroke-cobalt-500" />
         {points.map((p, i) => (
           <circle key={i} cx={p.x} cy={p.y} r={p.date === today ? 4 : 2.5}
-            fill={p.date === today ? '#60a5fa' : '#3b82f6'}
-            stroke={p.date === today ? '#1e40af' : 'none'} strokeWidth="1.5" />
+            strokeWidth="1.5"
+            className={p.date === today ? 'fill-cobalt-400 stroke-white dark:stroke-ink-surface' : 'fill-cobalt-500'} />
         ))}
         {yLabels.map((val, i) => (
           <text key={i} x={PAD.left - 5} y={toY(val) + 4}
-            textAnchor="end" fontSize="9" fill="#94a3b8">{val}</text>
+            textAnchor="end" fontSize="9" className="fill-slate-400 dark:fill-slate-500 tabular">{val}</text>
         ))}
         {xLabels.map((l, i) => (
           <text key={i} x={l.x} y={H - 4}
-            textAnchor="middle" fontSize="9" fill="#94a3b8">{l.label}</text>
+            textAnchor="middle" fontSize="9" className="fill-slate-400 dark:fill-slate-500">{l.label}</text>
         ))}
         {goalDisplay !== undefined && (
           <text x={W - PAD.right + 2} y={toY(goalDisplay) + 4}
-            fontSize="8" fill="#22c55e" opacity="0.8">goal</text>
+            fontSize="8" opacity="0.8" className="fill-success-500">goal</text>
         )}
       </svg>
     </div>
@@ -1474,36 +1495,36 @@ function WeightGoalForm({
         style={{ maxHeight: '90vh', overflowY: 'auto' }}
         onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between">
-          <h2 className="text-slate-900 dark:text-white font-extrabold text-xl">Weight Goal</h2>
+          <h2 className="tabular text-slate-900 dark:text-white font-extrabold text-xl">Weight Goal</h2>
           <button onClick={onClose} className="text-cobalt-500 font-semibold">Cancel</button>
         </div>
 
         <div>
-          <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-2">Starting Weight ({unit})</label>
+          <label className="eyebrow block mb-2">Starting Weight ({unit})</label>
           <div className="flex items-center gap-3">
             <button className="stepper-btn" onClick={() => setStartDisplay(w => +(Math.max(stepMin, w - 0.5)).toFixed(1))}>−</button>
-            <span className="text-slate-900 dark:text-white font-extrabold text-2xl flex-1 text-center">{startDisplay} {unit}</span>
+            <span className="tabular text-slate-900 dark:text-white font-extrabold text-2xl flex-1 text-center">{startDisplay} {unit}</span>
             <button className="stepper-btn" onClick={() => setStartDisplay(w => +(w + 0.5).toFixed(1))}>+</button>
           </div>
         </div>
 
         <div>
-          <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-2">Target Weight ({unit})</label>
+          <label className="eyebrow block mb-2">Target Weight ({unit})</label>
           <div className="flex items-center gap-3">
             <button className="stepper-btn" onClick={() => setTargetDisplay(w => +(Math.max(stepMin, w - 0.5)).toFixed(1))}>−</button>
-            <span className="text-slate-900 dark:text-white font-extrabold text-2xl flex-1 text-center">{targetDisplay} {unit}</span>
+            <span className="tabular text-slate-900 dark:text-white font-extrabold text-2xl flex-1 text-center">{targetDisplay} {unit}</span>
             <button className="stepper-btn" onClick={() => setTargetDisplay(w => +(w + 0.5).toFixed(1))}>+</button>
           </div>
         </div>
 
         <div>
-          <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-2">Target Date</label>
+          <label className="eyebrow block mb-2">Target Date</label>
           <input type="date" value={targetDate} onChange={e => setTargetDate(e.target.value)} min={today}
-            className="w-full bg-white dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-1 focus:ring-cobalt-500 border border-slate-200 dark:border-transparent" />
+            className="input" />
         </div>
 
         <button onClick={handleSave}
-          className="w-full py-3.5 bg-cobalt-500 hover:bg-cobalt-600 text-white font-bold rounded-xl transition-colors">
+          className="btn-primary w-full py-3.5">
           Save Goal
         </button>
       </div>
@@ -1536,7 +1557,7 @@ function DaySheet({
       <div className="bg-slate-50 dark:bg-ink w-full max-w-lg rounded-t-3xl flex flex-col" style={{ maxHeight: '85vh' }}
         onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between px-5 pt-5 pb-4 border-b border-slate-200 dark:border-line flex-shrink-0">
-          <div className="text-slate-900 dark:text-white font-extrabold text-xl">{formatDate(date)}</div>
+          <div className="tabular text-slate-900 dark:text-white font-extrabold text-xl">{formatDate(date)}</div>
           <button onClick={onClose} className="text-cobalt-500 font-semibold hover:text-cobalt-400">Done</button>
         </div>
         <div className="overflow-y-auto flex-1 p-4 space-y-3">
@@ -1551,7 +1572,7 @@ function DaySheet({
               ))}
               <div className="flex justify-between text-sm px-1 pt-1">
                 <span className="text-slate-400">Total reps</span>
-                <span className={`font-bold ${workout.sets.reduce((s, x) => s + x.reps, 0) >= effectiveTarget ? 'text-green-500' : 'text-slate-900 dark:text-white'}`}>
+                <span className={`font-bold ${workout.sets.reduce((s, x) => s + x.reps, 0) >= effectiveTarget ? 'text-success-500' : 'text-slate-900 dark:text-white'}`}>
                   {workout.sets.reduce((s, x) => s + x.reps, 0)}
                 </span>
               </div>
@@ -1562,7 +1583,7 @@ function DaySheet({
             <>
               {dayRuns.map(r => (
                 <div key={r.id} className="flex items-center bg-white dark:bg-ink-elevated rounded-xl px-4 py-2.5 border border-slate-200 dark:border-transparent">
-                  <span className="text-orange-500 font-bold flex-1">{r.distanceKm} km</span>
+                  <span className="text-fire-500 font-bold flex-1">{r.distanceKm} km</span>
                 </div>
               ))}
               {dayRuns.length > 1 && (
@@ -1600,7 +1621,7 @@ function HabitDayRow({ date, habit, entry }: { date: string; habit: Habit; entry
       {habit.type === undefined && (() => {
         const c = entry.completion ?? 'none';
         return (
-          <span className={`text-sm font-semibold ${c === 'full' ? 'text-green-500' : c === 'micro' ? 'text-yellow-500' : 'text-slate-400'}`}>
+          <span className={`text-sm font-semibold ${c === 'full' ? 'text-success-500' : c === 'micro' ? 'text-fire-500' : 'text-slate-400'}`}>
             {c === 'full' ? 'Done' : c === 'micro' ? 'Micro' : '—'}
           </span>
         );
@@ -1617,12 +1638,12 @@ function HabitDayRow({ date, habit, entry }: { date: string; habit: Habit; entry
                 </span>
               ))}
             </div>
-            <span className={`text-xs font-bold w-8 text-right ${done ? 'text-green-500' : 'text-slate-400'}`}>{score}/{cps.length}</span>
+            <span className={`text-xs font-bold w-8 text-right ${done ? 'text-success-500' : 'text-slate-400'}`}>{score}/{cps.length}</span>
           </div>
         );
       })()}
       {habit.type === 'boolean' && (
-        <span className={`text-sm font-semibold ${done ? 'text-green-500' : 'text-slate-400'}`}>{entry.done ? 'Done' : '—'}</span>
+        <span className={`text-sm font-semibold ${done ? 'text-success-500' : 'text-slate-400'}`}>{entry.done ? 'Done' : '—'}</span>
       )}
       {habit.type === 'numeric' && (
         <span className="text-slate-900 dark:text-white font-bold text-sm">{entry.value ?? 0}{habit.unit ? ` ${habit.unit}` : ''}</span>
@@ -1645,19 +1666,19 @@ function HabitEntryDisplay({ habit, entry }: { habit: Habit; entry: HabitEntry |
     return (
       <div className="space-y-2">
         <div className={`px-4 py-2.5 rounded-xl text-sm font-semibold text-center ${
-          c === 'full' ? 'bg-green-600 text-white' :
-          c === 'micro' ? 'bg-yellow-500 text-white' :
+          c === 'full' ? 'bg-success-600 text-white' :
+          c === 'micro' ? 'bg-fire-500 text-white' :
           'bg-slate-100 dark:bg-ink-elevated text-slate-400'
         }`}>
-          {c === 'full' ? `✓ ${name}` : c === 'micro' ? `~ ${habit.microHabit ?? 'Micro version'}` : 'Not completed'}
+          {c === 'full' ? name : c === 'micro' ? `~ ${habit.microHabit ?? 'Micro version'}` : 'Not completed'}
         </div>
         {c !== 'none' && habit.reward && (
-          <div className="bg-green-50 dark:bg-green-900/20 border border-green-300 dark:border-green-700/30 rounded-xl px-3 py-2">
-            <p className="text-green-700 dark:text-green-400 text-sm">🎉 {habit.reward}</p>
+          <div className="bg-success-500/10 dark:bg-success-500/20 border border-success-500/40 dark:border-success-500/30 rounded-xl px-3 py-2">
+            <p className="text-success-600 dark:text-success-400 text-sm flex items-center gap-1.5"><Gift size={13} /> {habit.reward}</p>
           </div>
         )}
         {habit.identity && (
-          <p className="text-xs text-slate-400 px-1">💪 {habit.identity}</p>
+          <p className="text-xs text-slate-500 px-1 flex items-center gap-1.5"><UserRound size={12} /> {habit.identity}</p>
         )}
       </div>
     );
@@ -1724,7 +1745,7 @@ function BaseCalendar({
   const monthLabel = new Date(viewYear, viewMonth, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 
   return (
-    <div className="bg-white dark:bg-ink-surface rounded-2xl p-4 shadow-sm border border-slate-200 dark:border-transparent">
+    <div className="card p-4">
       <div className="flex items-center justify-between mb-4">
         <button onClick={prevMonth} className="text-slate-400 hover:text-slate-600 dark:hover:text-white w-8 h-8 flex items-center justify-center text-xl">‹</button>
         <span className="text-slate-900 dark:text-white font-bold text-sm">{monthLabel}</span>
@@ -1757,8 +1778,8 @@ function BaseCalendar({
 
 function StatCard({ label, value }: { label: string; value: string | number }) {
   return (
-    <div className="bg-white dark:bg-ink-surface rounded-2xl p-4 shadow-sm border border-slate-200 dark:border-transparent">
-      <div className="text-2xl font-extrabold text-slate-900 dark:text-white">{value}</div>
+    <div className="card p-4">
+      <div className="tabular text-2xl font-extrabold text-slate-900 dark:text-white">{value}</div>
       <div className="text-xs text-slate-400 mt-0.5">{label}</div>
     </div>
   );

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   Plus, Check, Zap, Trash2, ChevronDown, Sun, Repeat2, Lightbulb,
   Flame, Footprints, Scale, Dumbbell, Beef, ChevronRight, CalendarCheck,
-  Snowflake, Trophy, CalendarDays, BarChart3, Heart, Play, Target,
+  Snowflake, Trophy, CalendarDays, BarChart3, Heart, Play, Target, Link2,
 } from 'lucide-react';
 import {
   getAllTodos, saveTodo, deleteTodo, getTodayString, formatDate,
@@ -109,7 +109,7 @@ interface Snapshot {
 
 const PRIORITY_COLORS: Record<string, string> = {
   high: 'text-red-400',
-  medium: 'text-yellow-400',
+  medium: 'text-fire-400',
   low: 'text-slate-500',
 };
 
@@ -901,7 +901,7 @@ export default function TodayScreen() {
                         </p>
                       )}
                       {linkedPendingTasks.length > 0 && (
-                        <p className="text-[10px] text-violet-400 mt-0.5">
+                        <p className="text-[10px] text-cobalt-400 mt-0.5">
                           {linkedPendingTasks.length} linked task{linkedPendingTasks.length !== 1 ? 's' : ''}
                         </p>
                       )}
@@ -940,7 +940,7 @@ export default function TodayScreen() {
         </div>
 
         {/* Add task */}
-        <div className="bg-white dark:bg-ink-surface rounded-2xl border border-slate-200 dark:border-transparent shadow-sm overflow-hidden">
+        <div className="card overflow-hidden">
           <div className="flex items-center gap-2 px-3 py-2">
             <input
               ref={inputRef}
@@ -958,7 +958,7 @@ export default function TodayScreen() {
               <ChevronDown size={14} className={`transition-transform duration-200 ${showAddOptions ? 'rotate-180' : ''}`} />
             </button>
             <button onClick={handleAdd} disabled={!newTitle.trim()}
-              className="w-8 h-8 bg-cobalt-500 hover:bg-cobalt-600 disabled:opacity-30 active:scale-95 text-white rounded-xl flex items-center justify-center transition-all">
+              className="btn-primary w-8 h-8 flex items-center justify-center">
               <Plus size={15} />
             </button>
           </div>
@@ -970,17 +970,17 @@ export default function TodayScreen() {
                   <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Due date</label>
                   <input type="date" value={newDueDate}
                     onChange={e => setNewDueDate(e.target.value)}
-                    className="w-full bg-slate-100 dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-cobalt-500" />
+                    className="input text-xs" />
                 </div>
                 <div>
                   <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Priority</label>
                   <select value={newPriority ?? ''}
                     onChange={e => setNewPriority((e.target.value as Todo['priority']) || undefined)}
-                    className="w-full bg-slate-100 dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-cobalt-500">
+                    className="input text-xs">
                     <option value="">None</option>
-                    <option value="high">🔴 High</option>
-                    <option value="medium">🟡 Medium</option>
-                    <option value="low">⚪ Low</option>
+                    <option value="high">High</option>
+                    <option value="medium">Medium</option>
+                    <option value="low">Low</option>
                   </select>
                 </div>
               </div>
@@ -995,7 +995,7 @@ export default function TodayScreen() {
                     setNewRecurrence(type ? { type } : undefined);
                     if (!type) { setNewRecDays([]); setNewRecDayOfMonth(1); }
                   }}
-                  className="w-full bg-slate-100 dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-cobalt-500">
+                  className="input text-xs">
                   <option value="">Does not repeat</option>
                   <option value="daily">Daily</option>
                   <option value="weekly">Weekly</option>
@@ -1019,7 +1019,7 @@ export default function TodayScreen() {
                     <span className="text-xs text-slate-400">Day</span>
                     <input type="number" min={1} max={28} value={newRecDayOfMonth}
                       onChange={e => setNewRecDayOfMonth(Math.min(28, Math.max(1, +e.target.value)))}
-                      className="w-14 bg-slate-100 dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-cobalt-500"
+                      className="input w-14 px-2 py-1.5 text-xs"
                     />
                     <span className="text-xs text-slate-400">of each month</span>
                   </div>
@@ -1031,7 +1031,7 @@ export default function TodayScreen() {
 
         {/* Incomplete tasks */}
         {incompleteTodos.length > 0 && (
-          <div className="bg-white dark:bg-ink-surface rounded-2xl overflow-hidden shadow-sm border border-slate-200 dark:border-transparent">
+          <div className="card overflow-hidden">
             {incompleteTodos.map((todo, idx) => (
               <TaskItem
                 key={todo.id}
@@ -1061,7 +1061,7 @@ export default function TodayScreen() {
 
         {/* Completed tasks */}
         {completedTodos.length > 0 && (
-          <div className="bg-white dark:bg-ink-surface rounded-2xl overflow-hidden shadow-sm border border-slate-200 dark:border-transparent">
+          <div className="card overflow-hidden">
             <div className="px-4 pt-3 pb-2 border-b border-slate-100 dark:border-line">
               <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
                 Completed ({completedTodos.length})
@@ -1103,9 +1103,9 @@ export default function TodayScreen() {
 
       {/* ── Smart suggestion ──────────────────────────────────────────────── */}
       {suggestion && !suggestionDismissed && (
-        <div className="bg-white dark:bg-ink-surface rounded-2xl p-4 border border-violet-200 dark:border-violet-900/30 shadow-sm">
+        <div className="card p-4 border-cobalt-500/30 dark:border-cobalt-500/30">
           <div className="flex items-start gap-3">
-            <Lightbulb size={16} className="text-violet-400 mt-0.5 shrink-0" />
+            <Lightbulb size={16} className="text-cobalt-400 mt-0.5 shrink-0" />
             <div className="flex-1">
               <p className="text-sm font-semibold text-slate-900 dark:text-white">Turn "{suggestion}" into a habit?</p>
               <p className="text-xs text-slate-400 mt-0.5">You've completed this task 3+ times.</p>
@@ -1117,7 +1117,7 @@ export default function TodayScreen() {
               Dismiss
             </button>
             <button onClick={handleCreateHabitFromSuggestion}
-              className="flex-1 py-2 rounded-xl text-xs font-bold bg-violet-600 hover:bg-violet-700 active:scale-95 text-white transition-all">
+              className="flex-1 py-2 rounded-xl text-xs font-bold bg-cobalt-600 hover:bg-cobalt-700 active:scale-95 text-white transition-all">
               Create habit →
             </button>
           </div>
@@ -1148,7 +1148,7 @@ export default function TodayScreen() {
       {/* Toast */}
       {convertedHabitName && (
         <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-2xl shadow-xl animate-pop-in">
-          ✓ Habit created: {convertedHabitName}
+          Habit created: {convertedHabitName}
         </div>
       )}
     </div>
@@ -1218,7 +1218,7 @@ function TaskItem({
               )}
               {todo.dueDate && (
                 <span className={`text-xs ${isOverdue ? 'text-red-400' : 'text-slate-500'}`}>
-                  {isOverdue ? '⚠ ' : ''}{formatDate(todo.dueDate)}
+                  {isOverdue ? 'Overdue · ' : ''}{formatDate(todo.dueDate)}
                 </span>
               )}
               {todo.recurrence && (
@@ -1227,7 +1227,7 @@ function TaskItem({
                 </span>
               )}
               {todo.sourceHabitId && (
-                <span className="text-[10px] text-violet-400">from habit</span>
+                <span className="text-[10px] text-cobalt-400">from habit</span>
               )}
             </div>
           </button>
@@ -1246,7 +1246,7 @@ function TaskItem({
             onBlur={() => onUpdate({ notes: notesValue.trim() || undefined })}
             placeholder="Add notes…"
             rows={2}
-            className="w-full bg-slate-100 dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-3 py-2.5 text-sm resize-none focus:outline-none focus:ring-1 focus:ring-cobalt-500 placeholder:text-slate-600"
+            className="input resize-none placeholder:text-slate-600"
           />
 
           <div className="grid grid-cols-2 gap-2">
@@ -1254,17 +1254,17 @@ function TaskItem({
               <label className="text-xs font-semibold text-slate-500 uppercase tracking-wider block mb-1.5">Due date</label>
               <input type="date" value={todo.dueDate ?? ''}
                 onChange={e => onUpdate({ dueDate: e.target.value || undefined })}
-                className="w-full bg-slate-100 dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-cobalt-500" />
+                className="input text-xs" />
             </div>
             <div>
               <label className="text-xs font-semibold text-slate-500 uppercase tracking-wider block mb-1.5">Priority</label>
               <select value={todo.priority ?? ''}
                 onChange={e => onUpdate({ priority: (e.target.value as Todo['priority']) || undefined })}
-                className="w-full bg-slate-100 dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-cobalt-500">
+                className="input text-xs">
                 <option value="">None</option>
-                <option value="high">🔴 High</option>
-                <option value="medium">🟡 Medium</option>
-                <option value="low">⚪ Low</option>
+                <option value="high">High</option>
+                <option value="medium">Medium</option>
+                <option value="low">Low</option>
               </select>
             </div>
           </div>
@@ -1304,7 +1304,7 @@ function TaskItem({
                   });
                 }
               }}
-              className="w-full bg-slate-100 dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-cobalt-500"
+              className="input text-xs"
             >
               <option value="">Does not repeat</option>
               <option value="daily">Daily</option>
@@ -1337,7 +1337,7 @@ function TaskItem({
                 <input type="number" min={1} max={28}
                   value={todo.recurrence.dayOfMonth ?? 1}
                   onChange={e => onUpdate({ recurrence: { ...todo.recurrence!, dayOfMonth: Math.min(28, Math.max(1, +e.target.value)) } })}
-                  className="w-14 bg-slate-100 dark:bg-ink-elevated text-slate-900 dark:text-white rounded-xl px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-cobalt-500"
+                  className="input w-14 px-2 py-1.5 text-xs"
                 />
                 <span className="text-xs text-slate-400">of each month</span>
               </div>
@@ -1345,8 +1345,8 @@ function TaskItem({
           </div>
 
           {habitName && (
-            <div className="flex items-center gap-1.5 text-xs text-violet-400">
-              <span>🔗</span> From habit: <span className="font-semibold">{habitName}</span>
+            <div className="flex items-center gap-1.5 text-xs text-cobalt-400">
+              <Link2 size={11} className="inline -mt-0.5" /> From habit: <span className="font-semibold">{habitName}</span>
             </div>
           )}
 

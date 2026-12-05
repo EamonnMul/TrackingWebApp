@@ -2,8 +2,8 @@
  * Shared UI primitives — the building blocks of the design system.
  * Keep these dumb and presentational; no data fetching, no Firebase.
  */
-import { ReactNode, useEffect } from 'react';
-import { LucideIcon, X, Minus, Plus } from 'lucide-react';
+import { ReactNode, useEffect, useState } from 'react';
+import { LucideIcon, X, Minus, Plus, Trash2 } from 'lucide-react';
 
 // ─── Spinner ─────────────────────────────────────────────────────────────────
 
@@ -366,5 +366,46 @@ export function NumberInput({
         )}
       </div>
     </label>
+  );
+}
+
+// ─── Two-tap delete ──────────────────────────────────────────────────────────
+
+/**
+ * Delete without a browser pop-up: the first tap turns the button into
+ * "Tap again to delete", the second does it. Disarms itself after 3 seconds.
+ */
+export function ConfirmDeleteButton({
+  onConfirm, label = 'Delete', armedLabel = 'Tap again to delete', compact, className = '', disabled,
+}: {
+  onConfirm: () => void;
+  label?: string;
+  armedLabel?: string;
+  /** icon only until armed */
+  compact?: boolean;
+  className?: string;
+  disabled?: boolean;
+}) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const t = setTimeout(() => setArmed(false), 3000);
+    return () => clearTimeout(t);
+  }, [armed]);
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={() => { if (armed) { setArmed(false); onConfirm(); } else setArmed(true); }}
+      aria-label={armed ? armedLabel : label}
+      className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3 rounded-xl text-xs font-semibold
+        border transition-all disabled:opacity-40 ${armed
+          ? 'bg-red-500/15 border-red-500/40 text-red-400'
+          : 'bg-slate-100 dark:bg-ink-inset border-slate-200 dark:border-line text-slate-500 dark:text-slate-400 hover:text-red-400'
+        } ${className}`}
+    >
+      <Trash2 size={14} />
+      {(armed || !compact) && <span>{armed ? armedLabel : label}</span>}
+    </button>
   );
 }
