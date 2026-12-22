@@ -6,8 +6,8 @@ import {
 import { ScreenLoader, SectionLabel, EmptyState } from '../components/ui';
 import { getTodayString } from '../utils/storage';
 import { getNutritionTarget } from '../utils/nutrition';
-import { loadRecentActivity, activeDates, getLifetimeStats, RecentActivity, LifetimeStats } from '../utils/activity';
-import { weekNumbers, pctChange, computeStreak, WeekNumbers } from '../utils/engagement';
+import { loadRecentActivity, streakFor, getLifetimeStats, RecentActivity, LifetimeStats } from '../utils/activity';
+import { weekNumbers, pctChange, WeekNumbers } from '../utils/engagement';
 import { weeklyRecommendation, sumFoodLogs } from '../utils/nutritionCalc';
 import { addDaysLocal } from '../utils/habitStreak';
 import { weekStart } from '../components/planner/ScheduleView';
@@ -51,19 +51,23 @@ export default function RecapScreen() {
 
   const input = {
     sets: activity.sets,
-    nutrition: activity.nutrition.map(n => {
+    // Today's food isn't finished, so it would drag this week's averages down.
+    nutrition: activity.nutrition.filter(n => n.date !== today || week !== thisWeek).map(n => {
       const t = sumFoodLogs(n.items);
       return { date: n.date, calories: t.calories, protein: t.protein };
     }),
     weights: activity.weights,
     prs: lifetime?.recentPRs ?? [],
   };
-  const now = weekNumbers(input, week);
-  const before = weekNumbers(input, addDaysLocal(week, -7));
   const isCurrent = week === thisWeek;
+  // A week in progress is measured against the same point last week.
+  const daysIn = isCurrent ? (dow === 0 ? 7 : dow) : 7;
+  const now = weekNumbers(input, week);
+  const before = weekNumbers(input, addDaysLocal(week, -7), daysIn);
+  const vs = daysIn < 7 ? 'vs this point last week' : 'vs last week';
   const canGoBack = addDaysLocal(week, -7) >= activity.since;
   const weekPRs = (lifetime?.recentPRs ?? []).filter(p => p.date >= week && p.date <= addDaysLocal(week, 6));
-  const streak = computeStreak(activeDates(activity), new Set(activity.restDates), today);
+  const streak = streakFor(activity, lifetime, today);
 
   const nothing = now.sets === 0 && now.daysTracked === 0;
   const line = now.daysTracked > 0 && target
@@ -109,10 +113,10 @@ export default function RecapScreen() {
           <section>
             <SectionLabel>Training</SectionLabel>
             <div className="grid grid-cols-2 gap-2">
-              <Tile icon={Dumbbell} label="Sessions" value={now.sessions} prev={before.sessions} />
-              <Tile icon={Dumbbell} label="Volume" value={now.volumeKg} prev={before.volumeKg} unit="kg" />
-              <Tile icon={Dumbbell} label="Sets" value={now.sets} prev={before.sets} />
-              <Tile icon={Trophy} label="Personal bests" value={now.prs} prev={before.prs} />
+              <Tile vs={vs} icon={Dumbbell} label="Sessions" value={now.sessions} prev={before.sessions} />
+              <Tile vs={vs} icon={Dumbbell} label="Volume" value={now.volumeKg} prev={before.volumeKg} unit="kg" />
+              <Tile vs={vs} icon={Dumbbell} label="Sets" value={now.sets} prev={before.sets} />
+              <Tile vs={vs} icon={Trophy} label="Personal bests" value={now.prs} prev={before.prs} />
             </div>
           </section>
 
@@ -121,10 +125,10 @@ export default function RecapScreen() {
               <SectionLabel>Body</SectionLabel>
               <div className="grid grid-cols-2 gap-2">
                 {now.avgCalories != null && (
-                  <Tile icon={Flame} label="Avg calories" value={now.avgCalories} prev={before.avgCalories ?? 0} unit="kcal" neutral />
+                  <Tile vs={vs} icon={Flame} label="Avg calories" value={now.avgCalories} prev={before.avgCalories ?? 0} unit="kcal" neutral />
                 )}
                 {now.avgProtein != null && (
-                  <Tile icon={Beef} label="Avg protein" value={now.avgProtein} prev={before.avgProtein ?? 0} unit="g" />
+                  <Tile vs={vs} icon={Beef} label="Avg protein" value={now.avgProtein} prev={before.avgProtein ?? 0} unit="g" />
                 )}
                 {now.weightChangeKg != null && (
                   <div className="stat-tile">
@@ -137,7 +141,7 @@ export default function RecapScreen() {
               </div>
               {now.daysTracked > 0 && (
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-2 px-1">
-                  Averages over the {now.daysTracked} day{now.daysTracked !== 1 ? 's' : ''} you logged food.
+                  Averages over the {now.daysTracked} day{now.daysTracked !== 1 ? 's' : ''} you logged food{isCurrent ? ', not counting today' : ''}.
                 </p>
               )}
             </section>
@@ -171,9 +175,9 @@ function trainingLine(w: WeekNumbers): string {
 }
 
 function Tile({
-  icon: Icon, label, value, prev, unit, neutral,
+  icon: Icon, label, value, prev, unit, neutral, vs,
 }: {
-  icon: typeof Flame; label: string; value: number; prev: number; unit?: string;
+  icon: typeof Flame; label: string; value: number; prev: number; unit?: string; vs: string;
   /** calories: up isn't better or worse, so no colour */
   neutral?: boolean;
 }) {
@@ -190,7 +194,7 @@ function Tile({
       </span>
       {change != null && change !== 0 && (
         <span className={`text-[11px] font-semibold flex items-center gap-0.5 ${tone}`}>
-          {up ? <ArrowUp size={10} /> : <ArrowDown size={10} />}{Math.abs(change)}% vs last week
+          {up ? <ArrowUp size={10} /> : <ArrowDown size={10} />}{Math.abs(change)}% {vs}
         </span>
       )}
     </div>

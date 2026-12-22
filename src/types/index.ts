@@ -5,6 +5,10 @@ export interface WorkoutSet {
   createdAt: number;
   exerciseName?: string; // populated in All Exercises view
   supersetGroup?: string; // shared ID groups sets logged as a superset
+  /** Set when logged from a planned workout, so a half-done one can be resumed. */
+  planId?: string;
+  /** Position in that plan: `${exercise}-${set}` */
+  planRow?: string;
 }
 
 export interface DayWorkout {

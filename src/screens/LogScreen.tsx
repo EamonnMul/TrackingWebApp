@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { lastSession, nextTarget, NextTarget, topSet } from '../utils/progression';
+import RestTimer, { Rest, startRest } from '../components/RestTimer';
 import { Flame, Trophy, Trash2, SlidersHorizontal, Plus, ChevronDown, X, Pencil, Calendar, ImagePlus, Link2, GripVertical, Check, MapPin, Gift, UserRound, CalendarDays, Zap, Wind } from 'lucide-react';
 import { SortableTabBar, TabDef } from '../components/SortableTabBar';
 import FutureMeSection from '../components/FutureMeSection';
@@ -121,6 +123,10 @@ function habitCompletion(habit: Habit, entry: HabitEntry | null): number {
   return 0;
 }
 
+function fmtLift(s: { weight: number; reps: number }): string {
+  return s.weight > 0 ? `${s.weight} kg × ${s.reps}` : `${s.reps} reps`;
+}
+
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 
 export default function LogScreen() {
@@ -146,7 +152,7 @@ export default function LogScreen() {
   const photoInputRef = useRef<HTMLInputElement>(null);
   const [loading, setLoading] = useState(true);
   const [logTab, setLogTab] = useState<LogTab>(() => {
-    // Deep link support, e.g. /?tab=planner from the Home plan card.
+    // Deep link support, e.g. /log?tab=planner.
     const t = new URLSearchParams(window.location.search).get('tab');
     return (LOG_TAB_IDS as string[]).includes(t ?? '') ? (t as LogTab) : 'lifting';
   });
@@ -188,6 +194,9 @@ export default function LogScreen() {
   const historyCache = useRef<Record<string, WorkoutSet[]>>({});
   // The bests to beat for the selected lift, shown in the hero card.
   const [bests, setBests] = useState<{ weight: number; e1rm: number } | null>(null);
+  // What this lift looked like last time, and what to try today.
+  const [target, setTarget] = useState<{ last: WorkoutSet; next: NextTarget } | null>(null);
+  const [rest, setRest] = useState<Rest | null>(null);
   const [btnFlash, setBtnFlash] = useState<string | null>(null);
   const [bumpedHabitId, setBumpedHabitId] = useState<string | null>(null);
 
@@ -292,10 +301,14 @@ export default function LogScreen() {
   useEffect(() => {
     let cancelled = false;
     setBests(null);
+    setTarget(null);
     getAllWorkoutsForExercise(selectedExerciseId).then(days => {
       if (cancelled) return;
       const earlier = days.filter(d => d.date !== logDate).flatMap(d => d.sets);
       historyCache.current[`${selectedExerciseId}|${logDate}`] = earlier;
+      const last = lastSession(days, logDate);
+      const next = last && nextTarget(last.sets);
+      if (last && next) setTarget({ last: topSet(last.sets)!, next });
       if (!earlier.length) { setBests({ weight: 0, e1rm: 0 }); return; }
       setBests({
         weight: Math.max(...earlier.map(x => x.weight)),
@@ -338,6 +351,7 @@ export default function LogScreen() {
   const pct = effectiveTarget !== undefined ? Math.min(100, Math.round((totalReps / effectiveTarget) * 100)) : 0;
   const targetMet = effectiveTarget !== undefined && totalReps >= effectiveTarget;
   const lastSet = sets[sets.length - 1] ?? null;
+  const beaten = !!target && sets.some(s => s.weight >= target.next.weight && s.reps >= target.next.reps);
 
   // ── Lifting handlers ────────────────────────────────────────────────────────
 
@@ -346,6 +360,7 @@ export default function LogScreen() {
     setTodayWorkout(prev => ({ date: logDate, sets: [...(prev?.sets ?? []), set] }));
     markNew(set.id);
     flashBtn('logSet');
+    if (logDate === today && !supersetGroupId) setRest(startRest(90));
     const priorToday = todayWorkout?.sets ?? [];
     const exId = selectedExerciseId;
     const exName = exercises.find(e => e.id === exId)?.name ?? DEFAULT_EXERCISE_NAME;
@@ -724,7 +739,7 @@ export default function LogScreen() {
                 <p className="text-[15px] font-bold text-slate-900 dark:text-white truncate">{selectedExercise.name}</p>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular">
                   {sets.length} set{sets.length !== 1 ? 's' : ''}
-                  {bests && bests.weight > 0 && <> · best {bests.weight} kg · e1RM {Math.round(bests.e1rm)} kg</>}
+                  {bests && bests.weight > 0 && <> · best {bests.weight} kg · 1RM ~{Math.round(bests.e1rm)}</>}
                 </p>
               </div>
               {tracksTarget && (
@@ -737,6 +752,24 @@ export default function LogScreen() {
                 </button>
               )}
             </div>
+            {target && (
+              beaten ? (
+                <p className="flex items-center gap-1.5 mt-3 pt-3 border-t border-slate-100 dark:border-line text-xs font-semibold text-success-500">
+                  <Check size={13} strokeWidth={3} /> Today's target done: {fmtLift(target.next)}
+                </p>
+              ) : (
+                <button
+                  onClick={() => { setWeight(target.next.weight); setReps(target.next.reps); }}
+                  className="w-full flex items-center justify-between gap-3 mt-3 pt-3 border-t border-slate-100 dark:border-line text-left"
+                >
+                  <span className="text-xs text-slate-500 dark:text-slate-400 tabular">
+                    Last time {fmtLift(target.last)}
+                    <span className="block text-sm font-bold text-slate-900 dark:text-white">Try {fmtLift(target.next)}</span>
+                  </span>
+                  <span className="chip-accent min-h-[36px] px-3">Use this</span>
+                </button>
+              )
+            )}
             {tracksTarget && showTargetEdit && (
               <div className="flex items-center gap-2 mt-3 pt-3 border-t border-slate-100 dark:border-line">
                 <button onClick={() => adjustTarget(-5)} className="btn-icon" aria-label="Lower target">−</button>
@@ -1223,10 +1256,13 @@ export default function LogScreen() {
         />
       )}
 
+      {/* The spacer keeps Log Set reachable above the timer. */}
+      {rest && <><div className="h-16" /><RestTimer rest={rest} onChange={setRest} aboveNav /></>}
+
       {prToast && (
         <div
           role="status"
-          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 max-w-[90vw] flex items-center gap-2 bg-ink-elevated border border-fire-600/40 text-white text-xs font-semibold px-4 py-3 rounded-2xl shadow-glow-fire animate-pop-in"
+          className="fixed top-4 inset-x-4 mx-auto w-fit z-50 flex items-center gap-2 bg-ink-elevated border border-fire-600/40 text-white text-xs font-semibold px-4 py-3 rounded-2xl shadow-glow-fire animate-fade-in"
         >
           <Trophy size={14} className="text-fire-500 shrink-0" />
           <span>Personal best. {prToast}</span>

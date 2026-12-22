@@ -1,34 +1,35 @@
 import { useEffect, useState, lazy, Suspense } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { onAuthStateChanged, signInWithPopup, GoogleAuthProvider, User } from 'firebase/auth';
 import { Sun, Moon } from 'lucide-react';
 import { auth } from './firebase';
 import BottomNav from './components/BottomNav';
 import TodayScreen from './screens/TodayScreen';
 import { ScreenLoader } from './components/ui';
+import { applyTheme, isDark } from './utils/theme';
 // Each screen downloads when first opened, so Home isn't waiting on all of them.
 const LogScreen = lazy(() => import('./screens/LogScreen'));
 const ProgressScreen = lazy(() => import('./screens/ProgressScreen'));
 const NutritionScreen = lazy(() => import('./screens/NutritionScreen'));
 const PlanScreen = lazy(() => import('./screens/PlanScreen'));
 const RecapScreen = lazy(() => import('./screens/RecapScreen'));
-import DailyCheckIn, { shouldShowCheckIn, markCheckInDone } from './components/DailyCheckIn';
+const WorkoutScreen = lazy(() => import('./screens/WorkoutScreen'));
+
+/** The app opens on Home. Old bookmarks to a day or tab of the log still work. */
+function Root() {
+  const { search } = useLocation();
+  return <Navigate to={/[?&](date|tab)=/.test(search) ? `/log${search}` : '/today'} replace />;
+}
 
 export default function App() {
   const [user, setUser] = useState<User | null | 'loading'>('loading');
-  const [dark, setDark] = useState(() => localStorage.getItem('theme') !== 'light');
-  const [showCheckIn, setShowCheckIn] = useState(false);
+  const [dark, setDark] = useState(isDark);
+
+  // Signed in, the switch lives at the bottom of Progress.
+  useEffect(() => applyTheme(dark), [dark]);
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', dark);
-    localStorage.setItem('theme', dark ? 'dark' : 'light');
-  }, [dark]);
-
-  useEffect(() => {
-    return onAuthStateChanged(auth, u => {
-      setUser(u);
-      if (u) setShowCheckIn(shouldShowCheckIn());
-    });
+    return onAuthStateChanged(auth, setUser);
   }, []);
 
   if (user === 'loading') {
@@ -55,28 +56,13 @@ export default function App() {
           }}
         />
 
-        {/* Theme toggle */}
-        <button
-          onClick={() => setDark(d => !d)}
-          className="fixed top-4 right-4 z-50 w-9 h-9 rounded-full
-                     bg-white dark:bg-ink-surface
-                     border border-slate-200 dark:border-line
-                     shadow-card hover:shadow-elevated
-                     flex items-center justify-center
-                     text-slate-600 dark:text-slate-300
-                     hover:text-cobalt-500 dark:hover:text-cobalt-400
-                     active:scale-95 transition-all"
-          title="Toggle theme"
-          aria-label="Toggle theme"
-        >
-          {dark ? <Sun size={16} /> : <Moon size={16} />}
-        </button>
-
         <div className="max-w-lg mx-auto px-4 pt-6 pb-28">
           <Suspense fallback={<ScreenLoader />}>
             <Routes>
               <Route path="/today" element={<TodayScreen />} />
-              <Route path="/" element={<LogScreen />} />
+              <Route path="/" element={<Root />} />
+              <Route path="/log" element={<LogScreen />} />
+              <Route path="/workout/:id" element={<WorkoutScreen />} />
               <Route path="/fuel" element={<NutritionScreen />} />
               <Route path="/progress" element={<ProgressScreen />} />
               <Route path="/plan" element={<PlanScreen />} />
@@ -87,9 +73,6 @@ export default function App() {
           </Suspense>
         </div>
         <BottomNav />
-        {showCheckIn && (
-          <DailyCheckIn onDismiss={() => { markCheckInDone(); setShowCheckIn(false); }} />
-        )}
       </div>
     </BrowserRouter>
   );
@@ -146,7 +129,7 @@ function SignInPage({ dark, onToggleTheme }: { dark: boolean; onToggleTheme: () 
           </span>
         </h1>
         <p className="text-slate-500 dark:text-slate-400 mt-4 text-base">
-          Lifting, running, habits and nutrition in one place.
+          Lifting, habits and nutrition in one place.
         </p>
       </div>
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test, describe } from 'node:test';
 import {
   dailyItems, computeStreak, milestonesReached, newMilestones, nextMilestones,
-  weekNumbers, pctChange, MAX_FREEZES,
+  weekNumbers, pctChange, MAX_FREEZES, weighInDue, closedDates, closedRun, DayHistory,
 } from './engagement';
 import { estimated1RM, checkPR, prMessage, prEvents } from './records';
 import { addDaysLocal } from './habitStreak';
@@ -106,6 +106,61 @@ describe('computeStreak — forgiving', () => {
   });
 });
 
+describe('long streaks', () => {
+  test('are not capped by a lookback window', () => {
+    assert.equal(computeStreak(range(399, 0), none, T).streak, 400);
+  });
+});
+
+describe('weighInDue — follows your own rhythm', () => {
+  test('daily weigher is due every day', () => {
+    assert.equal(weighInDue([back(4), back(3), back(2), back(1)], T), true);
+  });
+  test('weekly weigher is not nagged mid-week', () => {
+    const weekly = [back(24), back(17), back(10), back(3)];
+    assert.equal(weighInDue(weekly, T), false);
+    assert.equal(weighInDue(weekly, addDaysLocal(T, 4)), true);
+  });
+  test('too little history: assume daily', () => {
+    assert.equal(weighInDue([], T), true);
+    assert.equal(weighInDue([back(1)], T), true);
+  });
+});
+
+describe('closed days', () => {
+  const day = back(1);
+  const base: DayHistory = {
+    habits: [{ id: 'read', createdAt: 0 }],
+    habitsDone: new Set([`read|${day}`]),
+    proteinByDate: { [day]: 185 }, proteinTarget: 180,
+    plans: [{ date: day, status: 'done' }], weighDates: [],
+  };
+  test('everything done closes the day', () => {
+    assert.deepEqual(closedDates(base, [back(2), day]), [day]);
+  });
+  test('one thing missing leaves it open', () => {
+    assert.deepEqual(closedDates({ ...base, proteinByDate: { [day]: 150 } }, [day]), []);
+    assert.deepEqual(closedDates({ ...base, plans: [{ date: day, status: 'planned' }] }, [day]), []);
+    assert.deepEqual(closedDates({ ...base, weighDates: [back(3), back(2)] }, [day]), []);
+  });
+  test('habits only count from when they were created, on their days', () => {
+    const later = { id: 'new', createdAt: new Date(2026, 5, 30, 12).getTime() };
+    assert.deepEqual(closedDates({ ...base, habits: [...base.habits, later] }, [day]), [day]);
+    // back(1) is Monday 29 June; a Tuesday-only habit isn't due
+    const tue = { id: 'tue', createdAt: 0, frequency: 'specific_days', specificDays: [2] };
+    assert.deepEqual(closedDates({ ...base, habits: [...base.habits, tue] }, [day]), [day]);
+  });
+  test('a weigh-in alone does not close a day', () => {
+    const only: DayHistory = { habits: [], habitsDone: none, proteinByDate: {}, proteinTarget: null, plans: [], weighDates: [day] };
+    assert.deepEqual(closedDates(only, [day]), []);
+  });
+  test('run of closed days, with today still in progress', () => {
+    assert.equal(closedRun(range(3, 1), T), 3);
+    assert.equal(closedRun(range(3, 0), T), 4);
+    assert.equal(closedRun(range(5, 3), T), 0);
+  });
+});
+
 describe('milestones', () => {
   const stats = { totalSets: 260, heaviestKg: 102.5, daysLogged: 31, streak: 8 };
   test('reached', () => {
@@ -151,6 +206,12 @@ describe('weekNumbers', () => {
     assert.equal(w.daysTracked, 2);
     assert.equal(w.weightChangeKg, -0.4);
     assert.equal(w.prs, 1);
+  });
+  test('first few days only, for a fair mid-week comparison', () => {
+    const w = weekNumbers(input, ws, 2);
+    assert.equal(w.sessions, 1);
+    assert.equal(w.sets, 2);
+    assert.equal(w.daysTracked, 2);
   });
   test('empty week', () => {
     const w = weekNumbers({ sets: [], nutrition: [], weights: [], prs: [] }, ws);

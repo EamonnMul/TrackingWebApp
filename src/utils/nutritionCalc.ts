@@ -236,6 +236,15 @@ export function weeklyRecommendation(args: {
 
   const proteinOk = proteinTarget > 0 && avgProtein >= proteinTarget * 0.95;
   const calOver = calorieTarget > 0 && avgCalories > calorieTarget + 150;
+  const short = Math.round((calorieTarget - avgCalories) / 10) * 10;
+  const calUnder = calorieTarget > 0 && short > Math.max(150, calorieTarget * 0.1);
+
+  if (calUnder) {
+    parts.push(proteinOk
+      ? `Protein was strong, but calories averaged ${short.toLocaleString()} under target. Eat closer to it so training doesn't suffer.`
+      : `Calories averaged ${short.toLocaleString()} under target and protein was short too. Start with one more protein-heavy meal a day.`);
+    return parts.join(' ');
+  }
 
   if (proteinOk && !calOver) {
     parts.push('Protein is dialled and calories are on target. Stay the course.');

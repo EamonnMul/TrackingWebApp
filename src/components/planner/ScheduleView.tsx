@@ -131,7 +131,7 @@ export default function ScheduleView({
                 <span className="flex-1 text-[11px] text-slate-500 dark:text-slate-400">
                   {rest
                     ? <span className="chip-muted"><Moon size={10} /> Rest day</span>
-                    : empty ? (isPast ? 'Nothing logged' : 'Tap + to plan') : ''}
+                    : empty ? (isPast ? 'Nothing planned' : 'Free day') : ''}
                 </span>
                 <button
                   onClick={() => onToggleRest(d)}

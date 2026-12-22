@@ -220,6 +220,14 @@ describe('weeklyRecommendation', () => {
     assert.match(msg, /down 0.4kg/);
     assert.match(msg, /Protein was strong/);
   });
+  test('well under target is never called on target', () => {
+    const args = { calorieTarget: 2500, proteinTarget: 180, weightDeltaKg: null, daysLogged: 6 };
+    const strong = weeklyRecommendation({ ...args, avgCalories: 1950, avgProtein: 175 });
+    assert.match(strong, /550 under target/);
+    assert.doesNotMatch(strong, /on target|in range/);
+    assert.match(weeklyRecommendation({ ...args, avgCalories: 1240, avgProtein: 100 }), /protein was short too/);
+    assert.match(weeklyRecommendation({ ...args, avgCalories: 2400, avgProtein: 180 }), /on target/);
+  });
   test('on target, no shame language', () => {
     const msg = weeklyRecommendation({
       avgCalories: 1980, avgProtein: 160, calorieTarget: 2000, proteinTarget: 150,

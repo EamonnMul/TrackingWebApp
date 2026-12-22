@@ -14,11 +14,11 @@ import {
 } from '../utils/storage';
 import { getNutritionTarget } from '../utils/nutrition';
 import {
-  loadRecentActivity, activeDates, getLifetimeStats, getSeenMilestones, saveSeenMilestones,
+  loadRecentActivity, streakFor, dayScores, syncClosedDays, saveClosedDays, getLifetimeStats, getSeenMilestones, saveSeenMilestones,
   RecentActivity, LifetimeStats,
 } from '../utils/activity';
 import {
-  dailyItems, computeStreak, milestonesReached, newMilestones, nextMilestones, StreakState,
+  dailyItems, weighInDue, closedRun, milestonesReached, newMilestones, nextMilestones, StreakState,
 } from '../utils/engagement';
 import { sumFoodLogs, pctOfTarget, remaining } from '../utils/nutritionCalc';
 import {
@@ -26,7 +26,11 @@ import {
   WeightEntry, WeightGoal, WeightUnit, NutritionEntry, NutritionTarget,
   WorkoutPlan,
 } from '../types';
+import { readDraft } from '../utils/workoutDraft';
+import YearGrid from '../components/YearGrid';
+import DayClosed from '../components/DayClosed';
 import {
+  addDaysLocal,
   deriveStreakState,
   streakStateNeedsWrite,
 } from '../utils/habitStreak';
@@ -159,6 +163,8 @@ export default function TodayScreen() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [bumpedHabit, setBumpedHabit] = useState<string | null>(null);
   const [lifetime, setLifetime] = useState<LifetimeStats | null>(null);
+  const [closedDays, setClosedDays] = useState<Set<string> | null>(null);
+  const [showClosed, setShowClosed] = useState(false);
   const [toast, setToast] = useState<{ text: string; kind: 'milestone' | 'info' } | null>(null);
   const [weighInput, setWeighInput] = useState('');
   const [gratitudeText, setGratitudeText] = useState('');
@@ -177,7 +183,7 @@ export default function TodayScreen() {
     getLifetimeStats(today).then(async lt => {
       if (cancelled) return;
       setLifetime(lt);
-      const st = computeStreak(activeDates(snapshot.activity!), new Set(snapshot.activity!.restDates), today);
+      const st = streakFor(snapshot.activity!, lt, today);
       const reached = milestonesReached({
         totalSets: lt.totalSets, heaviestKg: lt.heaviestKg,
         daysLogged: lt.daysLogged, streak: st.streak,
@@ -192,6 +198,15 @@ export default function TodayScreen() {
         saveSeenMilestones(seen).catch(() => {});
       }
     }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [snapshot?.activity]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Every past day that was fully done, for the year grid.
+  useEffect(() => {
+    if (!snapshot?.activity || closedDays) return;
+    let cancelled = false;
+    syncClosedDays(snapshot.activity, snapshot.nutritionTarget?.protein ?? null, today)
+      .then(c => { if (!cancelled) setClosedDays(c); }).catch(() => {});
     return () => { cancelled = true; };
   }, [snapshot?.activity]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -530,22 +545,7 @@ export default function TodayScreen() {
     setTimeout(() => setConvertedHabitName(null), 3000);
   }
 
-  if (loading) {
-    return <ScreenLoader />;
-  }
-
   const allHabitsDone = habits.length > 0 && habitsDone === habits.length;
-
-  // Ring tracks habits when they exist, otherwise today's tasks.
-  const todayDoneCount = todayTodos.filter(t => t.done).length;
-  const ringDone = habits.length > 0 ? habitsDone : todayDoneCount;
-  const ringTotal = habits.length > 0 ? habits.length : todayTodos.length;
-  const progressPct = ringTotal > 0 ? (ringDone / ringTotal) * 100 : 0;
-
-  // One clear next action: today's planned session first, then a habit, then a task.
-  const nextPlan = snapshot?.todayPlans.find(p => p.status === 'planned');
-  const nextHabit = !nextPlan ? habits.find(h => !isHabitDone(h, habitEntries[h.id])) : undefined;
-  const nextTask = !nextPlan && !nextHabit ? todayTodos.find(t => !t.done) : undefined;
 
   // The one ring for the whole day.
   const weighedToday = !!snapshot?.weights.some(w => w.date === today);
@@ -556,17 +556,47 @@ export default function TodayScreen() {
     protein: snapshot?.nutritionTarget ? { eaten: proteinToday, target: snapshot.nutritionTarget.protein } : null,
     plannedTotal: planned.length,
     plannedDone: planned.filter(p => p.status === 'done').length,
-    weighedIn: snapshot?.tracksWeight ? weighedToday : null,
+    weighedIn: weighedToday ? true
+      : snapshot?.tracksWeight && weighInDue(snapshot.weights.map(w => w.date), today) ? false : null,
   });
   const itemsDone = items.filter(i => i.done).length;
-  const dayClosed = items.length > 0 && itemsDone === items.length;
+  // Not until everything has loaded, and a weigh-in alone isn't a day's work.
+  const dayClosed = !loading && !!snapshot?.activity
+    && items.some(i => i.key !== 'weighin') && itemsDone === items.length;
+
+  // One clear next action: training, then a habit, then food, then the scales, then tasks.
+  const nextPlan = planned.find(p => p.status === 'planned');
+  const nextHabit = !nextPlan ? habits.find(h => !isHabitDone(h, habitEntries[h.id])) : undefined;
+  const nextItem = !nextPlan && !nextHabit ? items.find(i => !i.done) : undefined;
+  const nextTask = !nextPlan && !nextHabit && !nextItem ? todayTodos.find(t => !t.done) : undefined;
+  const resuming = nextPlan ? (readDraft(nextPlan.id)?.done ?? 0) : 0;
+  const tomorrow = addDaysLocal(today, 1);
+  const tomorrowPlan = snapshot?.activity?.plans.find(p => p.date === tomorrow && p.status === 'planned')?.name
+    ?? (snapshot?.activity?.restDates.includes(tomorrow) ? 'rest day' : null);
+
+  // The day closes the moment the last thing is done, and reopens if it's undone.
+  const closedReady = closedDays !== null;
+  useEffect(() => {
+    if (!closedDays || !snapshot?.activity || loading || closedDays.has(today) === dayClosed) return;
+    const next = new Set(closedDays);
+    if (dayClosed) next.add(today); else next.delete(today);
+    setClosedDays(next);
+    saveClosedDays(next).catch(() => {});
+    if (dayClosed && localStorage.getItem('dayClosedSeen') !== today) {
+      localStorage.setItem('dayClosedSeen', today);
+      setShowClosed(true);
+    }
+  }, [dayClosed, closedReady, loading]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (loading) {
+    return <ScreenLoader />;
+  }
 
   // Streak: anything done today counts straight away.
+  const activeToday = habitsDone > 0 || weighedToday || (snapshot?.nutritionEntry?.items.length ?? 0) > 0;
   let streak: StreakState = { streak: 0, freezes: 0, frozenDates: [] };
   if (snapshot?.activity) {
-    const act = activeDates(snapshot.activity);
-    if (habitsDone > 0 || weighedToday || (snapshot.nutritionEntry?.items.length ?? 0) > 0) act.add(today);
-    streak = computeStreak(act, new Set(snapshot.activity.restDates), today);
+    streak = streakFor(snapshot.activity, lifetime, today, activeToday);
   }
   const weekPRs = lifetime?.recentPRs.filter(p => p.date >= getWeekStartLocal(today)) ?? [];
   const nextUp = lifetime ? nextMilestones({
@@ -584,7 +614,7 @@ export default function TodayScreen() {
     <div className="space-y-5">
 
       {/* Header */}
-      <div className="flex items-start justify-between gap-3 pr-11">
+      <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="screen-eyebrow text-cobalt-500">{greeting()}</p>
           <h1 className="screen-title">{fmtDateLong(today)}</h1>
@@ -601,16 +631,6 @@ export default function TodayScreen() {
             </div>
           )}
         </div>
-      </div>
-
-      {/* Quick links: plan the week, see the week */}
-      <div className="grid grid-cols-2 gap-2">
-        <button onClick={() => navigate('/plan')} className="btn-secondary justify-start gap-2 min-h-[44px]">
-          <CalendarDays size={15} className="text-cobalt-500" /> Plan week
-        </button>
-        <button onClick={() => navigate('/recap')} className="btn-secondary justify-start gap-2 min-h-[44px]">
-          <BarChart3 size={15} className="text-cobalt-500" /> Weekly recap
-        </button>
       </div>
 
       {/* ── Hero: the whole day in one ring ───────────────────────────────── */}
@@ -630,7 +650,9 @@ export default function TodayScreen() {
                 <>
                   <p className="text-[15px] font-bold text-slate-900 dark:text-white truncate">{nextPlan.name}</p>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Planned workout · {nextPlan.exercises.length} exercise{nextPlan.exercises.length !== 1 ? 's' : ''}
+                    {resuming
+                      ? `In progress · ${resuming} set${resuming !== 1 ? 's' : ''} done`
+                      : `Tap to start · ${nextPlan.exercises.length} exercise${nextPlan.exercises.length !== 1 ? 's' : ''}`}
                   </p>
                 </>
               ) : nextHabit ? (
@@ -644,6 +666,26 @@ export default function TodayScreen() {
                       {nextHabit.microHabit ?? nextHabit.nextAction}
                     </p>
                   )}
+                </>
+              ) : dayClosed ? (
+                <>
+                  <p className="text-[15px] font-bold text-success-500">Everything's done</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    {todayPendingCount > 0
+                      ? `${todayPendingCount} task${todayPendingCount !== 1 ? 's' : ''} still on your list`
+                      : tomorrowPlan ? `Tomorrow: ${tomorrowPlan}` : 'See you tomorrow.'}
+                  </p>
+                </>
+              ) : nextItem ? (
+                <>
+                  <p className="text-[15px] font-bold text-slate-900 dark:text-white truncate">
+                    {nextItem.key === 'protein'
+                      ? `${Math.ceil(remaining(snapshot!.nutritionTarget!.protein, proteinToday))} g protein to go`
+                      : 'Step on the scales'}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    {itemsDone === items.length - 1 ? 'Last thing, then the day is closed' : nextItem.label}
+                  </p>
                 </>
               ) : nextTask ? (
                 <>
@@ -661,8 +703,8 @@ export default function TodayScreen() {
             </div>
             {nextPlan ? (
               <button
-                onClick={() => navigate('/plan')}
-                aria-label="Open today's plan"
+                onClick={() => navigate(`/workout/${nextPlan.id}`)}
+                aria-label={`${resuming ? 'Resume' : 'Start'} ${nextPlan.name}`}
                 className="shrink-0 w-11 h-11 rounded-full bg-cobalt-500 hover:bg-cobalt-600 active:scale-90 text-white flex items-center justify-center transition-all shadow-glow-cobalt"
               >
                 <Play size={17} />
@@ -674,6 +716,14 @@ export default function TodayScreen() {
                 className="shrink-0 w-11 h-11 rounded-full bg-cobalt-500 hover:bg-cobalt-600 active:scale-90 text-white flex items-center justify-center transition-all shadow-glow-cobalt"
               >
                 <Check size={18} strokeWidth={3} />
+              </button>
+            ) : nextItem?.key === 'protein' ? (
+              <button
+                onClick={() => navigate('/fuel')}
+                aria-label="Log food"
+                className="shrink-0 w-11 h-11 rounded-full bg-cobalt-500 hover:bg-cobalt-600 active:scale-90 text-white flex items-center justify-center transition-all shadow-glow-cobalt"
+              >
+                <Plus size={19} strokeWidth={2.5} />
               </button>
             ) : null}
           </div>
@@ -712,121 +762,6 @@ export default function TodayScreen() {
             Save
           </button>
         </div>
-      )}
-
-      {/* ── Snapshot: weight · running · lifting ───────────────────────────── */}
-      {snapshot === null ? (
-        <div className="flex gap-2">
-          <SkeletonTile /><SkeletonTile /><SkeletonTile />
-        </div>
-      ) : (snapshot.weights.length > 0 || snapshot.setsWeek > 0) && (
-        <div className="flex gap-2">
-          {latestWeight && (
-            <StatTile
-              icon={Scale}
-              label="Weight"
-              value={kgToUnit(latestWeight.kg, snapshot.weightUnit).toFixed(1)}
-              unit={snapshot.weightUnit}
-              sub={
-                weightDelta !== null && (
-                  <span className={Math.abs(weightDelta) < 0.05 ? 'text-success-500' : 'text-slate-500 dark:text-slate-400'}>
-                    {Math.abs(weightDelta) < 0.05
-                      ? 'At goal'
-                      : `${Math.abs(kgToUnit(Math.abs(weightDelta), snapshot.weightUnit)).toFixed(1)} ${snapshot.weightUnit} to goal`}
-                  </span>
-                )
-              }
-            >
-              {snapshot.weights.length >= 2 && (
-                <div className="mt-1.5">
-                  <Sparkline values={snapshot.weights.slice(-14).map(w => w.kg)} />
-                </div>
-              )}
-            </StatTile>
-          )}
-          <StatTile
-            icon={CalendarCheck}
-            label="Sessions · wk"
-            value={String(snapshot.sessionsWeek)}
-          />
-          <StatTile
-            icon={Dumbbell}
-            label="Sets · wk"
-            value={String(snapshot.setsWeek)}
-          />
-        </div>
-      )}
-
-      {/* ── Personal bests + next milestones ────────────────────────────────── */}
-      {(weekPRs.length > 0 || nextUp.length > 0) && (
-        <section>
-          <SectionLabel>Records</SectionLabel>
-          <div className="card p-4 space-y-2.5">
-            {weekPRs.slice(0, 3).map(p => (
-              <div key={p.date + p.message} className="flex items-start gap-2.5">
-                <Trophy size={14} className="text-fire-500 shrink-0 mt-0.5" />
-                <span className="text-sm text-slate-900 dark:text-white">{p.message}</span>
-              </div>
-            ))}
-            {weekPRs.length > 0 && nextUp.length > 0 && <div className="border-t border-slate-100 dark:border-line" />}
-            {nextUp.map(m => (
-              <div key={m.id} className="flex items-center gap-2.5">
-                <Target size={14} className="text-cobalt-500 shrink-0" />
-                <span className="text-xs text-slate-600 dark:text-slate-300">Next: {m.label}</span>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* ── Today's training plan → Planner ─────────────────────────────────── */}
-      {snapshot?.todayPlans.some(p => p.status === 'planned') && (
-        <section>
-          <SectionLabel right={<ChevronRight size={14} className="text-slate-300 dark:text-slate-600" />}>
-            Planned today
-          </SectionLabel>
-          <button
-            onClick={() => navigate('/plan')}
-            className="card w-full p-4 text-left hover:border-cobalt-500/40 active:scale-[0.995] transition-all space-y-2"
-          >
-            {snapshot.todayPlans.filter(p => p.status === 'planned').map(p => (
-              <div key={p.id} className="flex items-center gap-2.5">
-                <Dumbbell size={13} className="text-cobalt-500 shrink-0" />
-                <span className="flex-1 min-w-0 text-sm font-semibold text-slate-900 dark:text-white truncate">
-                  {p.name}
-                </span>
-                <span className="text-[11px] text-slate-400 shrink-0">
-                  {p.exercises.length} exercise{p.exercises.length !== 1 ? 's' : ''}
-                </span>
-              </div>
-            ))}
-          </button>
-        </section>
-      )}
-
-      {/* ── Gratitude, one line ─────────────────────────────────────────────── */}
-      <div className="card p-3 flex items-center gap-2.5">
-        <Heart size={16} className={`shrink-0 ml-1 ${gratitudeSaved ? 'text-success-500' : 'text-cobalt-500'}`} />
-        <input
-          value={gratitudeText}
-          onChange={e => setGratitudeText(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Enter') handleGratitude(); }}
-          placeholder={gratitudeSaved ? 'Another thing you\'re grateful for…' : 'Grateful for…'}
-          aria-label="Something you're grateful for"
-          className="input flex-1 min-w-0"
-        />
-        <button onClick={handleGratitude} disabled={!gratitudeText.trim()} className="btn-primary px-3 py-2 shrink-0">
-          Save
-        </button>
-      </div>
-
-      {/* ── Nutrition summary → Fuel ───────────────────────────────────────── */}
-      {snapshot?.nutritionTarget && (
-        <NutritionSummaryCard
-          entry={snapshot.nutritionEntry}
-          target={snapshot.nutritionTarget}
-          onClick={() => navigate('/fuel')}
-        />
       )}
 
       {/* ── Habits ──────────────────────────────────────────────────────────── */}
@@ -900,6 +835,146 @@ export default function TodayScreen() {
         </section>
       )}
 
+      {/* ── A second session today (the first is in Up next) ─────────────────────────────────── */}
+      {planned.filter(p => p.status === 'planned').length > 1 && (
+        <section>
+          <SectionLabel right={<ChevronRight size={14} className="text-slate-300 dark:text-slate-600" />}>
+            Planned today
+          </SectionLabel>
+          <button
+            onClick={() => navigate('/plan')}
+            className="card w-full p-4 text-left hover:border-cobalt-500/40 active:scale-[0.995] transition-all space-y-2"
+          >
+            {planned.filter(p => p.status === 'planned').map(p => (
+              <div key={p.id} className="flex items-center gap-2.5">
+                <Dumbbell size={13} className="text-cobalt-500 shrink-0" />
+                <span className="flex-1 min-w-0 text-sm font-semibold text-slate-900 dark:text-white truncate">
+                  {p.name}
+                </span>
+                <span className="text-[11px] text-slate-400 shrink-0">
+                  {p.exercises.length} exercise{p.exercises.length !== 1 ? 's' : ''}
+                </span>
+              </div>
+            ))}
+          </button>
+        </section>
+      )}
+
+      {/* ── Nutrition summary → Fuel ───────────────────────────────────────── */}
+      {snapshot?.nutritionTarget && (
+        <NutritionSummaryCard
+          entry={snapshot.nutritionEntry}
+          target={snapshot.nutritionTarget}
+          onClick={() => navigate('/fuel')}
+        />
+      )}
+
+      {/* ── This week: weight and training ───────────────────────────── */}
+      {snapshot === null ? (
+        <div className="flex gap-2">
+          <SkeletonTile /><SkeletonTile /><SkeletonTile />
+        </div>
+      ) : (snapshot.weights.length > 0 || snapshot.setsWeek > 0) && (
+        <div className="flex gap-2">
+          {latestWeight && (
+            <StatTile
+              icon={Scale}
+              label="Weight"
+              value={kgToUnit(latestWeight.kg, snapshot.weightUnit).toFixed(1)}
+              unit={snapshot.weightUnit}
+              sub={
+                weightDelta !== null && (
+                  <span className={Math.abs(weightDelta) < 0.05 ? 'text-success-500' : 'text-slate-500 dark:text-slate-400'}>
+                    {Math.abs(weightDelta) < 0.05
+                      ? 'At goal'
+                      : `${Math.abs(kgToUnit(Math.abs(weightDelta), snapshot.weightUnit)).toFixed(1)} ${snapshot.weightUnit} to goal`}
+                  </span>
+                )
+              }
+            >
+              {snapshot.weights.length >= 2 && (
+                <div className="mt-1.5">
+                  <Sparkline values={snapshot.weights.slice(-14).map(w => w.kg)} />
+                </div>
+              )}
+            </StatTile>
+          )}
+          <StatTile
+            icon={CalendarCheck}
+            label="Trained"
+            value={String(snapshot.sessionsWeek)}
+            unit={snapshot.sessionsWeek === 1 ? 'day' : 'days'}
+            sub="this week"
+          />
+          <StatTile
+            icon={Dumbbell}
+            label="Sets"
+            value={String(snapshot.setsWeek)}
+            sub="this week"
+          />
+        </div>
+      )}
+
+      {/* ── The year: closed days ──────────────────────────────────────────── */}
+      {closedDays && snapshot?.activity && (
+        <section>
+          <SectionLabel>Your year</SectionLabel>
+          <YearGrid
+            scores={dayScores(snapshot.activity, lifetime)}
+            closed={closedDays}
+            today={today}
+          />
+        </section>
+      )}
+
+      {/* ── Personal bests + next milestones ────────────────────────────────── */}
+      {(weekPRs.length > 0 || nextUp.length > 0) && (
+        <section>
+          <SectionLabel>Records</SectionLabel>
+          <div className="card p-4 space-y-2.5">
+            {weekPRs.slice(0, 3).map(p => (
+              <div key={p.date + p.message} className="flex items-start gap-2.5">
+                <Trophy size={14} className="text-fire-500 shrink-0 mt-0.5" />
+                <span className="text-sm text-slate-900 dark:text-white">{p.message}</span>
+              </div>
+            ))}
+            {weekPRs.length > 0 && nextUp.length > 0 && <div className="border-t border-slate-100 dark:border-line" />}
+            {nextUp.map(m => (
+              <div key={m.id} className="flex items-center gap-2.5">
+                <Target size={14} className="text-cobalt-500 shrink-0" />
+                <span className="text-xs text-slate-600 dark:text-slate-300">Next: {m.label}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Quick links: plan the week, see the week */}
+      <div className="grid grid-cols-2 gap-2">
+        <button onClick={() => navigate('/plan')} className="btn-secondary justify-start gap-2 min-h-[44px]">
+          <CalendarDays size={15} className="text-cobalt-500" /> Plan week
+        </button>
+        <button onClick={() => navigate('/recap')} className="btn-secondary justify-start gap-2 min-h-[44px]">
+          <BarChart3 size={15} className="text-cobalt-500" /> Weekly recap
+        </button>
+      </div>
+
+      {/* ── Gratitude, one line ─────────────────────────────────────────────── */}
+      <div className="card p-3 flex items-center gap-2.5">
+        <Heart size={16} className={`shrink-0 ml-1 ${gratitudeSaved ? 'text-success-500' : 'text-cobalt-500'}`} />
+        <input
+          value={gratitudeText}
+          onChange={e => setGratitudeText(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') handleGratitude(); }}
+          placeholder={gratitudeSaved ? 'Another thing you\'re grateful for…' : 'Grateful for…'}
+          aria-label="Something you're grateful for"
+          className="input flex-1 min-w-0"
+        />
+        <button onClick={handleGratitude} disabled={!gratitudeText.trim()} className="btn-primary px-3 py-2 shrink-0">
+          Save
+        </button>
+      </div>
+
       {/* ── Tasks ─────────────────────────────────────────────────────────── */}
       <section className="space-y-3">
         <div className="flex items-center justify-between px-1">
@@ -938,8 +1013,9 @@ export default function TodayScreen() {
               <ChevronDown size={14} className={`transition-transform duration-200 ${showAddOptions ? 'rotate-180' : ''}`} />
             </button>
             <button onClick={handleAdd} disabled={!newTitle.trim()}
-              className="btn-primary w-8 h-8 flex items-center justify-center">
-              <Plus size={15} />
+              aria-label="Add task"
+              className="btn-primary w-10 h-10 p-0 shrink-0">
+              <Plus size={17} />
             </button>
           </div>
 
@@ -1113,10 +1189,20 @@ export default function TodayScreen() {
         />
       )}
 
+      {showClosed && closedDays && (
+        <DayClosed
+          inARow={closedRun(closedDays, today)}
+          total={[...closedDays].filter(d => d > addDaysLocal(today, -365)).length}
+          streak={streak.streak}
+          tomorrow={tomorrowPlan}
+          onClose={() => setShowClosed(false)}
+        />
+      )}
+
       {toast && (
         <div
           role="status"
-          className={`fixed bottom-24 left-1/2 -translate-x-1/2 z-50 max-w-[90vw] flex items-center gap-2
+          className={`fixed bottom-24 inset-x-4 mx-auto w-fit z-50 flex items-center gap-2
                       bg-ink-elevated text-white text-xs font-semibold px-4 py-3 rounded-2xl animate-pop-in border ${
                         toast.kind === 'milestone' ? 'border-fire-600/40 shadow-glow-fire' : 'border-line shadow-deep'}`}
         >
@@ -1127,7 +1213,7 @@ export default function TodayScreen() {
 
       {/* Toast */}
       {convertedHabitName && (
-        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-2xl shadow-xl animate-pop-in">
+        <div className="fixed bottom-24 inset-x-4 mx-auto w-fit z-50 bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-2xl shadow-xl animate-pop-in">
           Habit created: {convertedHabitName}
         </div>
       )}

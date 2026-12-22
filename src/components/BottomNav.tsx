@@ -20,7 +20,7 @@ interface Tab {
 
 const DEFAULT_TABS: Tab[] = [
   { id: '/today',    label: 'Home',     Icon: Home },
-  { id: '/',         label: 'Log',      Icon: Dumbbell },
+  { id: '/log',      label: 'Log',      Icon: Dumbbell },
   { id: '/fuel',     label: 'Fuel',     Icon: Flame },
   { id: '/progress', label: 'Progress', Icon: LineChart },
 ];
@@ -31,7 +31,8 @@ function loadTabOrder(): Tab[] {
   try {
     const stored = localStorage.getItem(NAV_ORDER_KEY);
     if (stored) {
-      const ids: string[] = JSON.parse(stored);
+      // The log used to live at '/'.
+      const ids = (JSON.parse(stored) as string[]).map(id => (id === '/' ? '/log' : id));
       if (ids.length === DEFAULT_TABS.length && DEFAULT_TABS.every(t => ids.includes(t.id))) {
         return ids.map(id => DEFAULT_TABS.find(t => t.id === id)!);
       }
@@ -116,6 +117,9 @@ export default function BottomNav() {
     setTabs(next);
     localStorage.setItem(NAV_ORDER_KEY, JSON.stringify(next.map(t => t.id)));
   }
+
+  // Mid-workout there's a rest timer down there, and nothing else to tap.
+  if (location.pathname.startsWith('/workout/')) return null;
 
   return (
     <nav

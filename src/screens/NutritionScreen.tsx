@@ -263,9 +263,9 @@ export default function NutritionScreen() {
         </StatTile>
         <StatTile
           icon={CalendarDays}
-          label="Logged · 7d"
+          label="Logged"
           value={weekEntries ? String(weekEntries.filter(e => e.items.length > 0).length) : '—'}
-          unit="days"
+          unit="/ 7 days"
         />
         <StatTile
           icon={Beef}
@@ -338,7 +338,7 @@ export default function NutritionScreen() {
       />
 
       {toast && (
-        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 bg-slate-900 dark:bg-ink-elevated border border-line text-white text-xs font-semibold px-4 py-2.5 rounded-2xl shadow-deep animate-fade-in">
+        <div className="fixed bottom-24 inset-x-4 mx-auto w-fit z-50 bg-slate-900 dark:bg-ink-elevated border border-line text-white text-xs font-semibold px-4 py-2.5 rounded-2xl shadow-deep animate-fade-in">
           {toast}
         </div>
       )}

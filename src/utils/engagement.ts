@@ -2,7 +2,7 @@
  * The daily loop: one ring for the day, a streak that forgives rest days,
  * milestones, and the weekly recap numbers. Pure — tested in engagement.test.ts.
  */
-import { addDaysLocal } from './habitStreak';
+import { addDaysLocal, getLocalTodayString, parseLocalDate, weekdayOf } from './habitStreak';
 
 // ─── The daily ring ──────────────────────────────────────────────────────────
 
@@ -56,6 +56,62 @@ export function dailyItems(input: {
   return items;
 }
 
+/**
+ * Is a weigh-in due on `date`? Follows how often you actually weigh in, so
+ * someone who steps on the scales twice a week can still close their days.
+ */
+export function weighInDue(weighDates: string[], date: string): boolean {
+  const prior = [...new Set(weighDates)].filter(d => d < date).sort().slice(-9);
+  if (!prior.length) return true;
+  const gap = (a: string, b: string) =>
+    Math.round((parseLocalDate(b).getTime() - parseLocalDate(a).getTime()) / 86_400_000);
+  const gaps = prior.slice(1).map((d, i) => gap(prior[i], d)).sort((a, b) => a - b);
+  const usual = gaps.length >= 2 ? gaps[Math.floor(gaps.length / 2)] : 1;
+  return gap(prior[prior.length - 1], date) >= usual;
+}
+
+// ─── Closed days ─────────────────────────────────────────────────────────────
+
+export interface DayHistory {
+  habits: { id: string; createdAt: number; frequency?: string; specificDays?: number[] }[];
+  /** `${habitId}|${date}` for every completed habit */
+  habitsDone: ReadonlySet<string>;
+  proteinByDate: Record<string, number>;
+  proteinTarget: number | null;
+  plans: { date?: string; status: string }[];
+  weighDates: string[];
+}
+
+/** Which of `dates` had everything done, by the same rules as today's ring. */
+export function closedDates(h: DayHistory, dates: string[]): string[] {
+  return dates.filter(date => {
+    const due = h.habits.filter(x =>
+      getLocalTodayString(new Date(x.createdAt)) <= date &&
+      (x.frequency !== 'specific_days' || !x.specificDays || x.specificDays.includes(weekdayOf(date))));
+    const plans = h.plans.filter(p => p.date === date);
+    const weighed = h.weighDates.includes(date);
+    const tracking = h.weighDates.some(d => d <= date);
+    const items = dailyItems({
+      habitsDone: due.filter(x => h.habitsDone.has(`${x.id}|${date}`)).length,
+      habitsTotal: due.length,
+      protein: h.proteinTarget ? { eaten: h.proteinByDate[date] ?? 0, target: h.proteinTarget } : null,
+      plannedTotal: plans.length,
+      plannedDone: plans.filter(p => p.status === 'done').length,
+      weighedIn: weighed ? true : tracking && weighInDue(h.weighDates, date) ? false : null,
+    });
+    // A lone weigh-in isn't a day's work.
+    return items.some(i => i.key !== 'weighin') && items.every(i => i.done);
+  });
+}
+
+/** Closed days in a row up to today (or yesterday, while today is in progress). */
+export function closedRun(closed: ReadonlySet<string>, today: string): number {
+  let d = closed.has(today) ? today : addDaysLocal(today, -1);
+  let n = 0;
+  while (closed.has(d)) { n++; d = addDaysLocal(d, -1); }
+  return n;
+}
+
 // ─── Streak with rest days and freezes ───────────────────────────────────────
 
 export const FREEZE_EVERY = 7; // earn a freeze for every 7 days kept
@@ -82,13 +138,11 @@ export function computeStreak(
   activeDates: ReadonlySet<string>,
   restDates: ReadonlySet<string>,
   today: string,
-  lookbackDays = 180,
 ): StreakState {
-  const start = addDaysLocal(today, -lookbackDays);
-  // Start from the first kept day in the window.
+  // Start from the first kept day there is, so a long streak is never capped.
   let first: string | null = null;
-  for (let d = start; d < today; d = addDaysLocal(d, 1)) {
-    if (activeDates.has(d) || restDates.has(d)) { first = d; break; }
+  for (const set of [activeDates, restDates]) {
+    for (const d of set) if (d < today && (first === null || d < first)) first = d;
   }
   let streak = 0;
   let freezes = 0;
@@ -187,9 +241,12 @@ export interface WeekNumbers {
   prs: number;
 }
 
-/** Numbers for the 7 days starting `weekStart` (inclusive). */
-export function weekNumbers(input: WeekInput, weekStart: string): WeekNumbers {
-  const end = addDaysLocal(weekStart, 6);
+/**
+ * Numbers for the week starting `weekStart`. Pass `days` to count only the
+ * first few, so a week in progress is compared with the same point last week.
+ */
+export function weekNumbers(input: WeekInput, weekStart: string, days = 7): WeekNumbers {
+  const end = addDaysLocal(weekStart, days - 1);
   const inWeek = (d: string) => d >= weekStart && d <= end;
 
   const sets = input.sets.filter(s => inWeek(s.date));

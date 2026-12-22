@@ -5,6 +5,8 @@ import {
   getDocs,
   setDoc,
   deleteDoc,
+  arrayUnion,
+  arrayRemove,
 } from 'firebase/firestore';
 import { ref as storageRef, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import { db, auth, storage } from '../firebase';
@@ -87,7 +89,7 @@ export async function getAllWorkouts(): Promise<DayWorkout[]> {
 
 export async function getAllWorkoutsForExercise(exerciseId: string): Promise<DayWorkout[]> {
   const snap = await getDocs(exerciseWorkoutCol(exerciseId));
-  return snap.docs.map(d => d.data() as DayWorkout);
+  return snap.docs.map(d => d.data() as DayWorkout).filter(d => d.sets.length > 0);
 }
 
 export async function getWorkoutByDate(date: string): Promise<DayWorkout | null> {
@@ -97,7 +99,8 @@ export async function getWorkoutByDate(date: string): Promise<DayWorkout | null>
 
 export async function getWorkoutByDateForExercise(exerciseId: string, date: string): Promise<DayWorkout | null> {
   const snap = await getDoc(exerciseWorkoutDoc(exerciseId, date));
-  return snap.exists() ? (snap.data() as DayWorkout) : null;
+  const day = snap.exists() ? (snap.data() as DayWorkout) : null;
+  return day && day.sets.length > 0 ? day : null;
 }
 
 export async function saveSet(date: string, set: WorkoutSet): Promise<void> {
@@ -111,15 +114,18 @@ export async function saveSet(date: string, set: WorkoutSet): Promise<void> {
   }
 }
 
+/**
+ * Add a set in one atomic write. No read first, so ticking two sets quickly
+ * can't lose one, and it works with no signal (the promise then resolves once
+ * it syncs, so don't block the UI on it).
+ */
 export async function saveSetForExercise(exerciseId: string, date: string, set: WorkoutSet): Promise<void> {
-  const ref = exerciseWorkoutDoc(exerciseId, date);
-  const snap = await getDoc(ref);
-  if (snap.exists()) {
-    const data = snap.data() as DayWorkout;
-    await setDoc(ref, { ...data, sets: [...data.sets, set] });
-  } else {
-    await setDoc(ref, { date, sets: [set] });
-  }
+  await setDoc(exerciseWorkoutDoc(exerciseId, date), { date, sets: arrayUnion(set) }, { merge: true });
+}
+
+/** Undo exactly the set that was saved. Atomic, like saveSetForExercise. */
+export async function removeSavedSet(exerciseId: string, date: string, set: WorkoutSet): Promise<void> {
+  await setDoc(exerciseWorkoutDoc(exerciseId, date), { date, sets: arrayRemove(set) }, { merge: true });
 }
 
 export async function deleteSet(date: string, setId: string): Promise<void> {
@@ -524,6 +530,11 @@ export async function saveWorkoutPlan(plan: WorkoutPlan): Promise<void> {
   // Firestore rejects undefined; duplicate/undated plans carry undefined
   // date and completedAt. Same strip as saveHabit.
   await setDoc(userDoc('workoutPlans', plan.id), JSON.parse(JSON.stringify(plan)));
+}
+
+export async function getWorkoutPlan(id: string): Promise<WorkoutPlan | null> {
+  const snap = await getDoc(userDoc('workoutPlans', id));
+  return snap.exists() ? (snap.data() as WorkoutPlan) : null;
 }
 
 export async function deleteWorkoutPlan(id: string): Promise<void> {

@@ -186,7 +186,7 @@ export function StatTile({
           <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">{unit}</span>
         )}
       </div>
-      {sub && <div className="mt-0.5 text-[11px] font-semibold">{sub}</div>}
+      {sub && <div className="mt-0.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">{sub}</div>}
       {children}
     </div>
   );

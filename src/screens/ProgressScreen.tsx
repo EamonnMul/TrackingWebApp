@@ -37,11 +37,13 @@ import {
   DayWorkout, WorkoutSet, GratitudeEntry, Exercise, Habit, HabitEntry,
   WeightEntry, WeightGoal, WeightUnit,
 } from '../types';
-import { Trophy, TrendingUp, CalendarDays, ChevronDown, Trash2, Plus, ImagePlus, X, Pencil, Gift, UserRound } from 'lucide-react';
+import { Trophy, TrendingUp, CalendarDays, ChevronDown, Trash2, Plus, ImagePlus, X, Pencil, Gift, UserRound, Sun, Moon } from 'lucide-react';
 import { SortableTabBar, TabDef } from '../components/SortableTabBar';
 import { estimated1RM } from '../utils/records';
+import { strengthLine } from '../utils/progression';
+import { applyTheme, isDark } from '../utils/theme';
 import { useNavigate } from 'react-router-dom';
-import { ScreenLoader, Sparkline, StatTile } from '../components/ui';
+import { ScreenLoader, SectionLabel, Sparkline, StatTile } from '../components/ui';
 
 const DEFAULT_EXERCISE: Exercise = {
   id: DEFAULT_EXERCISE_ID,
@@ -134,6 +136,49 @@ function compressImage(file: File, maxPx = 1200, quality = 0.82): Promise<Blob> 
   });
 }
 
+// ─── Strength lines ───────────────────────────────────────────────────────────
+
+/** The answer to "am I getting stronger?": your main lifts over the last 90 days. */
+function StrengthLines({ lifts, today, onSelect }: {
+  lifts: { ex: Exercise; ws: DayWorkout[] }[];
+  today: string;
+  onSelect: (exerciseId: string) => void;
+}) {
+  const [all, setAll] = useState(false);
+  const lines = lifts
+    .flatMap(({ ex, ws }) => { const line = strengthLine(ws, today); return line ? [{ ex, line }] : []; })
+    .sort((a, b) => b.line.points.length - a.line.points.length);
+  if (!lines.length) return null;
+  const up = lines.filter(l => l.line.changeKg > 0).length;
+  return (
+    <section>
+      <SectionLabel right={<span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular">{up} of {lines.length} up</span>}>
+        Strength · 90 days
+      </SectionLabel>
+      <div className="card divide-y divide-slate-100 dark:divide-line">
+        {(all ? lines : lines.slice(0, 5)).map(({ ex, line }) => (
+          <button key={ex.id} onClick={() => onSelect(ex.id)} className="w-full flex items-center gap-3 px-4 py-3 text-left">
+            <span className="flex-1 min-w-0">
+              <span className="block text-sm font-semibold text-slate-900 dark:text-white truncate">{ex.name}</span>
+              <span className="block text-xs text-slate-500 dark:text-slate-400 tabular">Est. 1-rep max {Math.round(line.current)} kg</span>
+            </span>
+            <Sparkline values={line.points} width={72} height={26} positiveIsGood />
+            <span className={`w-16 text-right tabular text-sm font-bold ${line.changeKg > 0 ? 'text-success-500' : 'text-slate-500 dark:text-slate-400'}`}>
+              {line.changeKg === 0 ? 'Steady' : `${line.changeKg > 0 ? '+' : '−'}${Math.abs(line.changeKg)} kg`}
+              {line.changePct !== 0 && <span className="block text-[11px] font-semibold opacity-80">{line.changePct > 0 ? '+' : '−'}{Math.abs(line.changePct)}%</span>}
+            </span>
+          </button>
+        ))}
+        {lines.length > 5 && (
+          <button onClick={() => setAll(a => !a)} className="w-full py-2.5 text-xs font-semibold text-cobalt-500">
+            {all ? 'Show fewer' : `Show all ${lines.length}`}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 
 export default function ProgressScreen() {
@@ -161,6 +206,8 @@ export default function ProgressScreen() {
   const [exercises, setExercises] = useState<Exercise[]>([DEFAULT_EXERCISE]);
   const [selectedExerciseId, setSelectedExerciseId] = useState<string>(ALL_EXERCISES_ID);
   const [allExercisesWorkouts, setAllExercisesWorkouts] = useState<DayWorkout[]>([]);
+  const [liftHistory, setLiftHistory] = useState<{ ex: Exercise; ws: DayWorkout[] }[]>([]);
+  const [dark, setDark] = useState(isDark);
   const [showDoneToday, setShowDoneToday] = useState(false);
   const [todayExerciseStatus, setTodayExerciseStatus] = useState<Record<string, boolean>>({});
   const [showPR, setShowPR] = useState(false);
@@ -228,6 +275,7 @@ export default function ProgressScreen() {
         // Load all exercises' workouts and merge by date for "All" view (non-blocking)
         setLoading(false);
         Promise.all(allExercises.map(ex => getAllWorkoutsForExercise(ex.id).then(ws => ({ ex, ws })))).then(results => {
+          setLiftHistory(results);
           const mergedByDate: Record<string, DayWorkout> = {};
           results.forEach(({ ex, ws }) => {
             ws.forEach(w => {
@@ -436,7 +484,7 @@ export default function ProgressScreen() {
       <div>
         <p className="screen-eyebrow text-cobalt-500">Stats · All Time</p>
         <h1 className="screen-title">Progress</h1>
-        <p className="text-slate-500 dark:text-slate-400 text-sm mt-1">Trends across lifting, running, weight and habits.</p>
+        <p className="text-slate-500 dark:text-slate-400 text-sm mt-1">Trends across lifting, weight and habits.</p>
       </div>
 
       {/* Sub-tabs — drag to reorder */}
@@ -454,6 +502,8 @@ export default function ProgressScreen() {
       {/* ── Lifting Tab ──────────────────────────────────────────────────────── */}
       {progressTab === 'lifting' && (
         <>
+          {isAllView && <StrengthLines lifts={liftHistory} today={today} onSelect={setSelectedExerciseId} />}
+
           {/* Exercise selector dropdown */}
           <div className="relative">
             <select
@@ -723,7 +773,7 @@ export default function ProgressScreen() {
                 <div key={date} className="card overflow-hidden">
                   <div className="px-4 pt-4 pb-2 flex items-center gap-2">
                     <span className="text-xs font-semibold text-slate-400 flex-1">{formatDate(date)}</span>
-                    <button onClick={() => navigate(`/?date=${date}`)} className="text-slate-300 dark:text-slate-700 hover:text-cobalt-500 transition-colors mr-2" title="Edit this day">
+                    <button onClick={() => navigate(`/log?date=${date}`)} className="text-slate-300 dark:text-slate-700 hover:text-cobalt-500 transition-colors mr-2" title="Edit this day">
                       <Pencil size={12} />
                     </button>
                   </div>
@@ -772,9 +822,12 @@ export default function ProgressScreen() {
         />
       )}
 
-      <button onClick={() => signOut(auth)} className="w-full py-3 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 text-sm transition-colors">
-        Sign out
-      </button>
+      <div className="grid grid-cols-2 gap-2 pt-2">
+        <button onClick={() => { applyTheme(!dark); setDark(!dark); }} className="btn-secondary min-h-[44px] gap-2">
+          {dark ? <Sun size={15} /> : <Moon size={15} />} {dark ? 'Light mode' : 'Dark mode'}
+        </button>
+        <button onClick={() => signOut(auth)} className="btn-ghost min-h-[44px]">Sign out</button>
+      </div>
 
       {/* Day detail sheet — not shown for weight tab */}
       {selectedDate && progressTab !== 'weight' && (
@@ -1025,7 +1078,7 @@ function ExpandableLiftingLog({ workouts, exerciseTarget, exerciseName, targetHi
               </span>
               <ChevronDown size={14} className={`text-slate-400 transition-transform duration-200 flex-shrink-0 ${isExpanded ? 'rotate-180' : ''}`} />
             </button>
-            <button onClick={() => navigate(`/?date=${w.date}`)} className="px-3 text-slate-300 dark:text-slate-700 hover:text-cobalt-500 transition-colors flex-shrink-0" title="Edit this day">
+            <button onClick={() => navigate(`/log?date=${w.date}`)} className="px-3 text-slate-300 dark:text-slate-700 hover:text-cobalt-500 transition-colors flex-shrink-0" title="Edit this day">
               <Pencil size={12} />
             </button>
             </div>
@@ -1213,7 +1266,7 @@ function WeightTab({
                   </span>
                 )}
                 <span className="text-slate-900 dark:text-white font-bold text-sm mr-3">{kgToUnit(entry.kg, unit)} {unit}</span>
-                <button onClick={() => navigate(`/?date=${entry.date}`)} className="text-slate-300 dark:text-slate-700 hover:text-cobalt-500 transition-colors mr-2" title="Edit this day">
+                <button onClick={() => navigate(`/log?date=${entry.date}`)} className="text-slate-300 dark:text-slate-700 hover:text-cobalt-500 transition-colors mr-2" title="Edit this day">
                   <Pencil size={12} />
                 </button>
                 <button onClick={() => onDeleteEntry(entry.date)} className="text-slate-400 hover:text-red-400 transition-colors">
@@ -1483,7 +1536,7 @@ function HabitDayRow({ date, habit, entry }: { date: string; habit: Habit; entry
       {habit.type === 'numeric' && (
         <span className="text-slate-900 dark:text-white font-bold text-sm">{entry.value ?? 0}{habit.unit ? ` ${habit.unit}` : ''}</span>
       )}
-      <button onClick={() => navigate(`/?date=${date}`)} className="ml-2 text-slate-300 dark:text-slate-700 hover:text-cobalt-500 transition-colors flex-shrink-0" title="Edit this day">
+      <button onClick={() => navigate(`/log?date=${date}`)} className="ml-2 text-slate-300 dark:text-slate-700 hover:text-cobalt-500 transition-colors flex-shrink-0" title="Edit this day">
         <Pencil size={12} />
       </button>
     </div>

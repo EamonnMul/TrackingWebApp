@@ -15,6 +15,8 @@ import {
 import { DEFAULT_EXERCISE_ID, DEFAULT_EXERCISE_NAME } from './storage';
 import { addDaysLocal } from './habitStreak';
 import { prEvents, PREvent } from './records';
+import { computeStreak, closedDates, DayHistory, StreakState } from './engagement';
+import { sumFoodLogs } from './nutritionCalc';
 export type { PREvent } from './records';
 
 function uid() { return auth.currentUser!.uid; }
@@ -45,6 +47,8 @@ export interface RecentActivity {
   habits: Habit[];
   /** completed habit entries in the window */
   habitDates: string[];
+  /** the same, as `${habitId}|${date}` */
+  habitsDone: string[];
   restDates: string[];
   plans: WorkoutPlan[];
 }
@@ -87,10 +91,12 @@ export async function loadRecentActivity(today: string, days = 120): Promise<Rec
     activeHabits.map(h => safe(datedSince<HabitEntry>(col('habits', h.id, 'entries'), since), [] as HabitEntry[])),
   );
   const habitDates = entryLists.flat().filter(habitEntryDone).map(e => e.date);
+  const habitsDone = activeHabits.flatMap((h, i) =>
+    entryLists[i].filter(habitEntryDone).map(e => `${h.id}|${e.date}`));
 
   return {
     since, exercises: exList, sets, weights, nutrition,
-    habits: activeHabits, habitDates, restDates: rest.map(r => r.date), plans,
+    habits: activeHabits, habitDates, habitsDone, restDates: rest.map(r => r.date), plans,
   };
 }
 
@@ -104,6 +110,62 @@ export function activeDates(a: RecentActivity): Set<string> {
   return s;
 }
 
+/**
+ * The one streak number, used everywhere it's shown. Recent days come from
+ * `activity`; anything older comes from the daily all-time scan, so the streak
+ * isn't capped by how much history a screen happens to load.
+ */
+export function streakFor(
+  activity: RecentActivity, lifetime: LifetimeStats | null, today: string, activeToday = false,
+): StreakState {
+  const older = (dates?: string[]) => (dates ?? []).filter(d => d < activity.since);
+  const active = activeDates(activity);
+  if (lifetime) older(Object.keys(lifetime.dayScore ?? {})).forEach(d => active.add(d));
+  if (activeToday) active.add(today);
+  return computeStreak(active, new Set([...activity.restDates, ...older(lifetime?.restDays)]), today);
+}
+
+/** How full each day was, 1–4: trained, ate (logged), ticked a habit, weighed in. */
+export function dayScores(a: RecentActivity, lifetime: LifetimeStats | null): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [d, n] of Object.entries(lifetime?.dayScore ?? {})) if (d < a.since) out[d] = n;
+  scoreDays(out, a.sets.map(s => s.date), a.nutrition.filter(n => n.items.length > 0).map(n => n.date),
+    a.habitDates, a.weights.map(w => w.date));
+  return out;
+}
+
+function scoreDays(out: Record<string, number>, ...lists: string[][]) {
+  for (const list of lists) for (const d of new Set(list)) out[d] = (out[d] ?? 0) + 1;
+}
+
+// ─── Closed days ─────────────────────────────────────────────────────────────
+
+/**
+ * Days when everything was done. Kept for good once earned, so changing a
+ * target later never takes one away. Recent days are re-checked on load, which
+ * catches a day finished on another screen; the first run fills in history.
+ */
+export async function syncClosedDays(
+  a: RecentActivity, proteinTarget: number | null, today: string,
+): Promise<Set<string>> {
+  const snap = await getDoc(ref('config', 'closedDays'));
+  const saved = snap.exists() ? (snap.data() as { dates: string[] }).dates ?? [] : null;
+  const history: DayHistory = {
+    habits: a.habits, habitsDone: new Set(a.habitsDone),
+    proteinByDate: Object.fromEntries(a.nutrition.map(n => [n.date, sumFoodLogs(n.items).protein])),
+    proteinTarget, plans: a.plans, weighDates: a.weights.map(w => w.date),
+  };
+  const check: string[] = [];
+  for (let d = saved ? addDaysLocal(today, -14) : a.since; d < today; d = addDaysLocal(d, 1)) check.push(d);
+  const closed = new Set([...(saved ?? []), ...closedDates(history, check)]);
+  if (!saved || closed.size !== saved.length) saveClosedDays(closed).catch(() => {});
+  return closed;
+}
+
+export async function saveClosedDays(closed: ReadonlySet<string>): Promise<void> {
+  await setDoc(ref('config', 'closedDays'), { dates: [...closed].sort() });
+}
+
 // ─── Lifetime stats (cached daily) ───────────────────────────────────────────
 
 export interface LifetimeStats {
@@ -111,8 +173,19 @@ export interface LifetimeStats {
   totalSets: number;
   heaviestKg: number;
   daysLogged: number;
+  /** date → 1–4, see dayScores. Its keys are every day with anything logged. */
+  dayScore: Record<string, number>;
+  restDays: string[];
   /** most recent personal bests, newest first */
   recentPRs: PREvent[];
+}
+
+/** Every date a habit was ticked, archived habits included: it still happened. */
+async function allHabitDates(): Promise<string[]> {
+  const habits = await safe(getDocs(col('habits')).then(s => s.docs.map(d => d.id)), [] as string[]);
+  const lists = await Promise.all(habits.map(id =>
+    safe(getDocs(col('habits', id, 'entries')).then(s => s.docs.map(d => d.data() as HabitEntry)), [] as HabitEntry[])));
+  return lists.flat().filter(habitEntryDone).map(e => e.date);
 }
 
 async function computeLifetime(today: string): Promise<LifetimeStats> {
@@ -121,17 +194,18 @@ async function computeLifetime(today: string): Promise<LifetimeStats> {
     { id: DEFAULT_EXERCISE_ID, name: DEFAULT_EXERCISE_NAME, createdAt: 0 },
     ...exercises.filter(e => e.id !== DEFAULT_EXERCISE_ID),
   ];
-  const [workoutLists, weights, nutrition] = await Promise.all([
+  const [workoutLists, weights, nutrition, habitDates, rest] = await Promise.all([
     Promise.all(exList.map(e => safe(getDocs(workoutCol(e.id)).then(s => s.docs.map(d => d.data() as DayWorkout)), [] as DayWorkout[]))),
     safe(getDocs(col('weightEntries')).then(s => s.docs.map(d => d.data() as WeightEntry)), [] as WeightEntry[]),
     safe(getDocs(col('nutritionEntries')).then(s => s.docs.map(d => d.data() as NutritionEntry)), [] as NutritionEntry[]),
+    allHabitDates(),
+    safe(getDocs(col('restDays')).then(s => s.docs.map(d => d.data() as RestDay)), [] as RestDay[]),
   ]);
 
   const allSets = workoutLists.flat().flatMap(w => w.sets);
-  const days = new Set<string>();
-  workoutLists.flat().filter(w => w.sets.length).forEach(w => days.add(w.date));
-  weights.forEach(w => days.add(w.date));
-  nutrition.filter(n => n.items.length).forEach(n => days.add(n.date));
+  const dayScore: Record<string, number> = {};
+  scoreDays(dayScore, workoutLists.flat().filter(w => w.sets.length).map(w => w.date),
+    nutrition.filter(n => n.items.length).map(n => n.date), habitDates, weights.map(w => w.date));
 
   const prs = exList.flatMap((e, i) => prEvents(workoutLists[i], e.name))
     .sort((a, b) => b.date.localeCompare(a.date))
@@ -141,7 +215,8 @@ async function computeLifetime(today: string): Promise<LifetimeStats> {
     computedOn: today,
     totalSets: allSets.length,
     heaviestKg: allSets.reduce((m, s) => Math.max(m, s.weight), 0),
-    daysLogged: days.size,
+    daysLogged: Object.keys(dayScore).length,
+    dayScore, restDays: rest.map(r => r.date),
     recentPRs: prs,
   };
 }
@@ -152,7 +227,8 @@ export async function getLifetimeStats(today: string, force = false): Promise<Li
     const snap = await safe(getDoc(ref('config', 'lifetimeStats')), null);
     if (snap?.exists()) {
       const cached = snap.data() as LifetimeStats;
-      if (cached.computedOn === today) return cached;
+      // dayScore is newer than some saved copies; those need one rescan.
+      if (cached.computedOn === today && cached.dayScore) return cached;
     }
   }
   const fresh = await computeLifetime(today);
